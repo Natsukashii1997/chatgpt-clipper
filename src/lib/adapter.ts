@@ -73,7 +73,7 @@ interface Site {
   stableOrder: boolean;
   /** 一条消息自己的标识，滚动、重绘后不变：整段读取靠它认「读过没有」「读到哪一条为止」（#32） */
   itemKey(el: HTMLElement, i: number): string;
-  /** 这条回答是不是还在生成（只导 PDF 时跳过它，#28） */
+  /** 这条回答是不是还在生成（只导 PDF 时不导，#28） */
   streaming(el: HTMLElement): boolean;
   /** 转 Markdown 用到的页面标记 */
   marks: Marks;

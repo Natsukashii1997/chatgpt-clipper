@@ -1393,43 +1393,58 @@ describe('导出 PDF', () => {
       assert.equal(await tp.locator('clipper-dock .card:not([data-old])').count(), 0, '没拉到位不该有动作');
     });
 
-    test('在最后一条上拉过 200px 松手：三步卡「读对话 → 排版 → 存 PDF」，PDF 有 6 问 6 答、文件名带「截至 HH-mm」；Vault 里什么都不多，丝带的收藏状态不变', async () => {
+    // 2026-11-29 常浩改成只导被拉的这一条（原来从对话开头导到这一条）
+    test('在最后一条上拉过 200px 松手：三步卡「读回答 → 排版 → 存 PDF」，PDF 只有第 6 问和第 6 条回答、文件名同单条收藏；不滚动页面，Vault 里什么都不多，丝带的收藏状态不变', async () => {
       const names = await vaultNames(), rib = tp.locator(`${MSG} clipper-ribbon button`).last();
       // 前面的用例可能已经收藏过这一条（丝带是绿的）：只看导出前后丝带的收藏状态不变
       const saved = await rib.evaluate(b => b.classList.contains('done'));
+      const top = await tp.locator('.scroller').evaluate(e => e.scrollTop);
       const r = await pullPdf(rib);
-      assert.match(r.card, /^已导出 PDF，没进 Obsidian [\d.]+s ✓ 读对话 12 条 ✓ 排版 6 轮 ✓ 存 PDF \d+ 页 📄 已存到「下载」· \d+ 页 \d{4}-\d{2}-\d{2} 第 1 问.*（截至 \d{2}-\d{2}）\.pdf 在访达中显示$/, r.card);
-      assert.match(r.name, /^\d{4}-\d{2}-\d{2} 第 1 问.*（截至 \d{2}-\d{2}）\.pdf$/, r.name);
-      for (let k = 1; k <= 6; k++) {
-        assert.ok(r.text.includes(`${k}. 第 ${k} 问`), `该有第 ${k} 轮的小标题`);
-        assert.ok(r.text.includes(`第 ${k} 条回答的第 1 段`), `该有第 ${k} 条回答`);
+      assert.match(r.card, /^已导出 PDF，没进 Obsidian [\d.]+s ✓ 读回答 1 问 1 答 ✓ 排版 ✓ 存 PDF \d+ 页 📄 已存到「下载」· \d+ 页 \d{4}-\d{2}-\d{2} .+\.pdf 在访达中显示$/, r.card);
+      assert.match(r.name, /^\d{4}-\d{2}-\d{2} [^（]+\.pdf$/, r.name);
+      assert.ok(r.text.includes('第 6 问'), '该有这一条的提问');
+      assert.ok(r.text.includes('第 6 条回答的第 1 段'), '该有这一条回答');
+      for (let k = 1; k <= 5; k++) {
+        assert.ok(!r.text.includes(`第 ${k} 问`), `不该有第 ${k} 问`);
+        assert.ok(!r.text.includes(`第 ${k} 条回答的第 1 段`), `不该有第 ${k} 条回答`);
       }
+      assert.equal(await tp.locator('.scroller').evaluate(e => e.scrollTop), top, '只导这一条不该滚动页面');
       assert.deepEqual(await vaultNames(), names, 'Vault 里不该多出东西');
       assert.equal(await rib.evaluate(b => b.classList.contains('done')), saved, '只导 PDF 不该改丝带的收藏状态');
     });
 
-    test('在中间一条（第 3 条）上拉：PDF 只到第 3 问第 3 答为止', async () => {
+    test('在中间一条（第 3 条）上拉：PDF 只有第 3 问第 3 答', async () => {
       // 测试页的虚拟列表只渲染屏幕附近的行：按它自己记的行位置滚到第 3 条回答（第 6 行）
       await tp.evaluate(() => { document.querySelector('.scroller').scrollTop = rows[5].top - 80; });
       const row = tp.locator('[data-index="5"]');
       await row.locator('clipper-ribbon').waitFor({ state: 'attached' });
       const r = await pullPdf(row.locator('clipper-ribbon button'));
-      assert.match(r.card, /读对话 6 条 ✓ 排版 3 轮/, r.card);
+      assert.match(r.card, /读回答 1 问 1 答/, r.card);
+      assert.ok(r.text.includes('第 3 问'), '该有第 3 问');
       assert.ok(r.text.includes('第 3 条回答的第 1 段'), '该有第 3 条回答');
+      assert.ok(!r.text.includes('第 2 条回答的第 1 段'), '不该有第 2 条回答');
       assert.ok(!r.text.includes('第 4 问'), '不该有第 4 问');
     });
 
-    test('这一条还在生成：跳过它的回答、提问照样放，卡片标黄写「第 6 轮还在生成，没导进去」', async () => {
+    test('这一条还在生成：不导出，卡片写「这条回答还在生成，等写完再拉」，给「重试」', async () => {
       await tp.locator('.scroller').evaluate(sc => { sc.scrollTop = sc.scrollHeight; });
       await new Promise(r => setTimeout(r, 400));
       const last = tp.locator(MSG).last();
       await last.evaluate(e => e.setAttribute('data-is-streaming', 'true'));
-      const r = await pullPdf(last.locator('clipper-ribbon button'));
-      assert.match(r.card, /^已导出 PDF，但可能不完整/, r.card);
-      assert.ok(r.card.includes('第 6 轮还在生成，没导进去'), r.card);
-      assert.ok(r.text.includes('6. 第 6 问'), '还在生成的这一轮提问照样放');
-      assert.ok(r.text.includes('导出时还在生成，没导进去'), 'PDF 里写明');
-      assert.ok(!r.text.includes('第 6 条回答的第 1 段'), '还在生成的回答不该导进去');
+      try {
+        await mark();
+        const before = await sw.evaluate(() => self.__pdfNames.length);
+        await pull(tp, last.locator('clipper-ribbon button'), 250);
+        const card = tp.locator('clipper-dock .card:not([data-old])').filter({ has: tp.locator('.loc') }).first();
+        await card.waitFor({ timeout: 30_000 });
+        const text = (await card.innerText()).replace(/\s+/g, ' ');
+        assert.match(text, /^没导出成 PDF/, text);
+        assert.ok(text.includes('这条回答还在生成，等写完再拉'), text);
+        assert.ok(text.includes('重试'), text);
+        assert.equal(await sw.evaluate(() => self.__pdfNames.length), before, '还在生成不该下载 PDF');
+      } finally {
+        await last.evaluate(e => e.removeAttribute('data-is-streaming'));
+      }
     });
   });
 
@@ -1457,19 +1472,17 @@ describe('导出 PDF', () => {
     });
     after(() => gp.close());
 
-    test('在最后一条上拉过 200px 只导 PDF：从第 1 轮读到第 6 轮（不只是页面上现有的几轮），读完滚回原位', async () => {
+    test('在最后一条上拉过 200px 只导 PDF：只有第 6 轮，不滚动页面', async () => {
       const start = await scrollTop();
       const r = await pdfFrom(gp.locator(`${MSG6} clipper-ribbon button`));
-      assert.match(r.card, /读对话 12 条 ✓ 排版 6 轮/, r.card);
-      assert.ok(!r.card.includes('漏了'), r.card);
-      for (let k = 1; k <= 6; k++) {
-        assert.ok(r.text.includes(`${k}. 第 ${k} 问`), `该有第 ${k} 轮的小标题`);
-        assert.ok(r.text.includes(`第 ${k} 条回答的第 1 段`), `该有第 ${k} 条回答`);
-      }
-      assert.ok(Math.abs((await scrollTop()) - start) < 3, '读完该滚回原位');
+      assert.match(r.card, /读回答 1 问 1 答/, r.card);
+      assert.ok(r.text.includes('第 6 问'), '该有第 6 问');
+      assert.ok(r.text.includes('第 6 条回答的第 1 段'), '该有第 6 条回答');
+      assert.ok(!r.text.includes('第 5 条回答的第 1 段'), '不该有第 5 条回答');
+      assert.equal(await scrollTop(), start, '只导这一条不该滚动页面');
     });
 
-    test('在第 3 条回答上拉：只到第 3 轮为止', async () => {
+    test('在第 3 条回答上拉：只有第 3 轮', async () => {
       // 一次滚太远会被拉回、不发滚轮事件会被拉回底部：分步滚到第 3 轮
       await gp.evaluate(async () => {
         const sc = document.querySelector('.scroller'), y = turns[2].top + 40;
@@ -1483,8 +1496,10 @@ describe('导出 PDF', () => {
       const rib = gp.locator('[data-chatgpt-search-unit-key="vt-3:2:assistant"] clipper-ribbon button');
       await rib.waitFor({ state: 'attached' });
       const r = await pdfFrom(rib);
-      assert.match(r.card, /读对话 6 条 ✓ 排版 3 轮/, r.card);
+      assert.match(r.card, /读回答 1 问 1 答/, r.card);
+      assert.ok(r.text.includes('第 3 问'), '该有第 3 问');
       assert.ok(r.text.includes('第 3 条回答的第 1 段'));
+      assert.ok(!r.text.includes('第 2 条回答的第 1 段'), '不该有第 2 条回答');
       assert.ok(!r.text.includes('第 4 问'), '不该有第 4 问');
     });
 
@@ -1498,24 +1513,27 @@ describe('导出 PDF', () => {
         }
       });
       await gp.locator(`${MSG6} clipper-ribbon`).waitFor({ state: 'attached' });
+      const start = await scrollTop();
       await mark();
       await pull(gp, gp.locator(`${MSG6} clipper-ribbon button`), 150);
       const card = await finished();
+      assert.ok(card.includes('快照 12 条'), card);
       assert.ok(card.includes('6 问 6 答'), card);
       assert.ok(!card.includes('漏了'), card);
+      assert.ok(Math.abs((await scrollTop()) - start) < 3, '读完该滚回原位');
     });
 
     // 真实页面：生成中这一轮外面是 data-talvt-turn-state="in_progress"，停止键没有 data-testid（#35）
-    test('最后一轮还在生成：只导 PDF 跳过它的回答、提问照样放，卡片标黄写「第 6 轮还在生成，没导进去」', async () => {
+    test('最后一轮还在生成：只导 PDF 不导出，卡片写「这条回答还在生成，等写完再拉」', async () => {
       await gp.evaluate(() => setTurnState(6, 'in_progress'));
       try {
-        const r = await pdfFrom(gp.locator(`${MSG6} clipper-ribbon button`));
-        assert.match(r.card, /^已导出 PDF，但可能不完整/, r.card);
-        assert.ok(r.card.includes('第 6 轮还在生成，没导进去'), r.card);
-        assert.ok(r.text.includes('6. 第 6 问'), '还在生成的这一轮提问照样放');
-        assert.ok(r.text.includes('导出时还在生成，没导进去'), 'PDF 里写明');
-        assert.ok(!r.text.includes('第 6 条回答的第 1 段'), '还在生成的回答不该导进去');
-        assert.ok(r.text.includes('第 5 条回答的第 1 段'), '前面答完的照样导');
+        await mark();
+        const before = await sw.evaluate(() => self.__pdfNames.length);
+        await pull(gp, gp.locator(`${MSG6} clipper-ribbon button`), 250);
+        const card = await finished();
+        assert.match(card, /^没导出成 PDF/, card);
+        assert.ok(card.includes('这条回答还在生成，等写完再拉'), card);
+        assert.equal(await sw.evaluate(() => self.__pdfNames.length), before, '还在生成不该下载 PDF');
       } finally {
         await gp.evaluate(() => setTurnState(6, 'complete'));
       }
@@ -1533,14 +1551,11 @@ describe('导出 PDF', () => {
     });
   });
 
-  test('ChatGPT 页面里藏着一份对话副本（新版应用框架的隐藏页面层，#30）：只导 PDF 不把副本算进去，不报「漏了」', async () => {
+  test('ChatGPT 页面里藏着一份对话副本（新版应用框架的隐藏页面层，#30）：整段收藏不把副本算进去，不报「漏了」', async () => {
     await page.bringToFront();
     const turns = '[data-chatgpt-search-unit-key$=":user"], [data-chatgpt-search-unit-key$=":assistant"]';
-    // 从开头到被拉的这一条，页面上看得见的有几条
-    const shown = await page.evaluate(([sel, ans]) => {
-      const end = document.querySelector(ans);
-      return [...document.querySelectorAll(sel)].filter(t => t === end || t.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).length;
-    }, [turns, ANSWER]);
+    // 页面上看得见的有几条
+    const shown = await page.evaluate(sel => document.querySelectorAll(sel).length, turns);
     // 照真实页面：同样的每一问每一答在一个 display:none 的层里再来一份
     await page.evaluate(sel => {
       const hid = document.createElement('div');
@@ -1552,15 +1567,14 @@ describe('导出 PDF', () => {
     }, turns);
     try {
       await page.locator('clipper-dock .card').evaluateAll(cs => cs.forEach(c => c.setAttribute('data-old', '')));
-      const before = await sw.evaluate(() => self.__pdfNames.length), rib = page.locator(`${ANSWER} clipper-ribbon button:visible`).last();
+      const rib = page.locator(`${ANSWER} clipper-ribbon button:visible`).last();
       await rib.scrollIntoViewIfNeeded();
-      await pull(page, rib, 250);
+      await pull(page, rib, 150);
       const card = page.locator('clipper-dock .card:not([data-old])').filter({ has: page.locator('.loc') }).first();
       await card.waitFor({ timeout: 60_000 });
       const text = (await card.innerText()).replace(/\s+/g, ' ');
       assert.ok(!text.includes('漏了'), text);
-      assert.ok(text.includes(`读对话 ${shown} 条`), `该读 ${shown} 条：${text}`);
-      assert.ok((await lastPdf(before)).pages >= 1);
+      assert.ok(text.includes(`快照 ${shown} 条`), `该读 ${shown} 条：${text}`);
     } finally {
       await page.evaluate(() => document.getElementById('hidden-copy')?.remove());
     }

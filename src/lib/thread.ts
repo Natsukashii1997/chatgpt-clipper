@@ -1,4 +1,4 @@
-// 整段收藏（FR-13，2026-11-04 用户选定「拉长书签」）和只导 PDF（FR-16）：从对话开头往下，逐条读每一问每一答，读完滚回原位。
+// 整段收藏（FR-13，2026-11-04 用户选定「拉长书签」）：从对话开头往下，逐条读每一问每一答，读完滚回原位。
 // Claude 和 ChatGPT 长对话都是虚拟列表，远处的行会被删掉：每滚一步就把刚出现的行读掉，不能先滚一遍再统一读
 // （docs/recon/2026-11-04-整段收藏侦察记录.md、docs/recon/2026-11-23-ChatGPT长对话虚拟列表侦察记录.md）。
 // ChatGPT 的行没有序号，只能按页面上现有的先后排：用每一条自己的标识（key）记「读过没有」，下一条是页面上紧跟在刚读那条后面的（#32）。
@@ -12,9 +12,9 @@ const STEP = 0.5, STEP_WAIT = 400, TRIES = 3;
 // 回到顶部、滚回原位时分步走：一次最多走两屏；到顶后停稳几次才算到顶（顶上可能还在加载更早的轮）
 const JUMP = 2, SETTLE = 3, MAX_STEPS = 400;
 
-/** 按顺序把每一条交给 read（k 从 1 起）。until：读完这一条就停（只导 PDF 时「从开头到这一条」，#28）。
+/** 按顺序把每一条交给 read（k 从 1 起）。
  *  返回读了几条、漏了几条（漏的：等不出来的，加上 Claude 顺序号跳过的；正常是 0） */
-export async function readThread(read: (it: ThreadItem, k: number) => Promise<void>, until?: ThreadItem): Promise<{ count: number; missed: number }> {
+export async function readThread(read: (it: ThreadItem, k: number) => Promise<void>): Promise<{ count: number; missed: number }> {
   const first = threadItems()[0];
   if (!first) throw new Error('页面上没找到对话');
   const sc = scrollParent(first.el), start = sc.scrollTop;
@@ -37,7 +37,6 @@ export async function readThread(read: (it: ThreadItem, k: number) => Promise<vo
     await scrollTo(sc, 0);
     for (;;) {
       const n = next();
-      if (n && until && STABLE_ORDER && n.order > until.order) break;
       if (n) {
         // 先滚到这一条开头、等它渲染好，再按标识重新找一次：页面可能重绘过，先前拿到的节点已不在页面上（量出来 0×0）
         move(sc, n.el.getBoundingClientRect().top - top());
@@ -51,7 +50,6 @@ export async function readThread(read: (it: ThreadItem, k: number) => Promise<vo
         if (STABLE_ORDER) missed += Math.max(0, it.order - lastOrder - 1);
         await read(it, ++count);
         done(it);
-        if (until && it.key === until.key) break;
         continue;
       }
       // 到底后再等一轮，最后几行可能还没渲染
