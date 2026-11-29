@@ -14,7 +14,7 @@ const RIBBON_W = 18, RIBBON_LEFT = -(ANSWER_GUTTER - 1);
 // 丝带上的字都竖着写在丝带上，选中和整段都是斜纹「荧光笔」：选中蓝色往右下斜，整段紫色往右上斜（2026-11-04 用户选「丝带统一」A 版）；
 // 深色斜纹上的白字看不清，改成浅色斜纹配深色字（同日选「丝带清晰度」B 版），丝带加宽到 18px。
 // 往下拉丝带收藏整段对话（2026-11-04 用户选定「拉长书签」A 版）：往下移动超过 PULL_START 才算拉，不然算点击；
-// 拉过 PULL_READY 松手就收整段；再拉过 PULL_PDF 变灰蓝横纹，松手只导出 PDF、不进 Obsidian（2026-11-23 常浩选「拉得更长」二版，#28）；
+// 拉过 PULL_READY 松手就收整段；再拉过 PULL_PDF 变灰蓝横纹，松手只导出被拉的这一条的 PDF、不进 Obsidian（2026-11-23 常浩选「拉得更长」二版，#28；2026-11-29 改成只导这一条）；
 // 丝带最长拉到 60 + PULL_MAX
 export const PULL_START = 6, PULL_READY = 100, PULL_PDF = 200;
 const PULL_MAX = 320;
@@ -186,8 +186,8 @@ export interface Place { icon: string; head: string; sub: string; warn?: boolean
 /** 卡片底部的「导出 PDF」（FR-15，2026-11-10 常浩选 A 版）：run 导出，返回页数和「在访达中显示」 */
 export type Pdf = () => Promise<{ pages: number; show: () => void }>;
 
-/** 只导出 PDF（拉过 PULL_PDF 松手，#28）的进度卡三步 */
-export const PDF_STEPS = ['读对话', '排版', '存 PDF'] as const;
+/** 只导出 PDF（拉过 PULL_PDF 松手，#28，只导被拉的这一条）的进度卡三步 */
+export const PDF_STEPS = ['读回答', '排版', '存 PDF'] as const;
 
 /** 右下角一张进度卡（B 版，用户 2026-11-02 选定）：顶部是收藏状态，四步横排成一条进度线，每步下面一个短结果；结束时给「存到哪里」和操作按钮。
  *  steps：收藏是四步 STEPS，只导出 PDF 是三步 PDF_STEPS */
