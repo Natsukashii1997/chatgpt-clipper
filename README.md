@@ -1,4 +1,4 @@
-# ChatGPT 回答收藏器
+# ChatGPT Clipper 回答收藏器
 
 Chrome 桌面版 MV3 插件，自用。协作约定从 [AGENTS.md](AGENTS.md) 开始读。
 
