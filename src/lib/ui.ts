@@ -101,6 +101,16 @@ function shadowHost(tag: string, css: string): { host: HTMLElement; root: Shadow
   return { host, root };
 }
 
+/** 等丝带弹回的动画放完。松手后紧接着读回答，长回答会占住页面几秒，动画一帧都画不出来，丝带看着像卡住了（L-30）。
+ *  弹到一半指针离开丝带，浏览器会换一段新动画接着弹，所以每帧看一次，直到一段都不剩；
+ *  最多等 600ms：标签页切到后台时动画不走，不能一直等 */
+async function settled(el: Element) {
+  let late = false;
+  const timeout = new Promise<void>(r => setTimeout(() => { late = true; r(); }, 600));
+  do await Promise.race([timeout, new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)))]);
+  while (!late && el.getAnimations().length);
+}
+
 /** 在回答里挂一条丝带（绝对定位在左侧空白处，不影响回答布局）。
  *  pick(n)：回答里选中了 n 块时丝带拉长成浅蓝斜纹「荧光笔」，深蓝字竖着写「收藏选中·N块」，点它只收这几块（FR-12）；n 为 0 恢复。
  *  按住往下拉：丝带跟着变长（浅琥珀斜纹「继续下拉」），拉过 PULL_READY 变浅紫斜纹、写「松手收藏整段」，松手调 onPull；
@@ -128,29 +138,32 @@ export function mountRibbon(answer: HTMLElement, onClick: () => void, onPull: ()
   btn.addEventListener('pointerdown', e => {
     e.preventDefault();   // 点丝带不清掉选区
     if (e.button !== 0) return;
-    const y0 = e.clientY;
+    const y0 = e.clientY, id = e.pointerId, off = new AbortController();
     dragged = false;
+    // 抓住指针：移到同源的内嵌框架上也跟着动、松手也收得到（跨域的框架抓不住，靠下面 move 里的兜底弹回）
+    btn.setPointerCapture(id);
+    const end = (released: boolean) => {
+      off.abort();
+      const run = !released ? undefined : pull >= PULL_PDF ? onPdf : pull >= PULL_READY ? onPull : undefined;
+      pull = -1;
+      draw();   // 去掉内联高度，丝带按 transition 弹回原长
+      if (run) void settled(btn).then(run);
+    };
     const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      // 左键已经不按着了，松手却没收到（被网页拦掉）：只弹回，不替用户收藏或导出
+      if (!(ev.buttons & 1)) return end(false);
       const dy = ev.clientY - y0;
       if (pull < 0 && dy <= PULL_START) return;
       dragged = true;
       pull = Math.max(0, Math.min(PULL_MAX, dy));
       draw();
     };
-    const up = () => {
-      removeEventListener('pointermove', move);
-      removeEventListener('pointerup', up);
-      removeEventListener('pointercancel', up);
-      const pdf = pull >= PULL_PDF, ready = pull >= PULL_READY;
-      pull = -1;
-      draw();   // 去掉内联高度，丝带按 transition 弹回原长
-      if (pdf) onPdf();
-      else if (ready) onPull();
-    };
-    // 拉的时候指针会离开丝带，事件挂在窗口上
-    addEventListener('pointermove', move);
-    addEventListener('pointerup', up);
-    addEventListener('pointercancel', up);
+    // 挂在窗口的捕获阶段：网页在里层 stopPropagation 也拦不掉
+    const opts = { capture: true, signal: off.signal };
+    addEventListener('pointermove', move, opts);
+    addEventListener('pointerup', ev => { if (ev.pointerId === id) end(true); }, opts);
+    addEventListener('pointercancel', ev => { if (ev.pointerId === id) end(false); }, opts);
   });
   btn.addEventListener('click', e => {
     e.stopPropagation();

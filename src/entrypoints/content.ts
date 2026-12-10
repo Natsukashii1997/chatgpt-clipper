@@ -386,6 +386,7 @@ async function exportAnswer(el: HTMLElement) {
     title = (answerTitle(el) || question.replace(/\s+/g, ' ').trim().slice(0, 30)).slice(0, 120) || document.title.slice(0, 30);
     if (answerStreaming(el)) throw new Error('这条回答还在生成，等写完再拉');
     card.step(0, 'on');
+    await nextFrame();   // 先让进度卡画出来，读长回答会占住页面几秒（L-30）
     const id = await answerFingerprint(el), { snap, lost } = await snapAnswer(el);
     card.step(0, lost.length ? 'warn' : 'ok', '1 问 1 答');
     card.title('正在导出 PDF…');
