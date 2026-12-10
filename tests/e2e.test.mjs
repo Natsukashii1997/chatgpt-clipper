@@ -1,7 +1,7 @@
 // 端到端测试（2026-11-20 前叫 snapshot.test.mjs，早已不只测快照）：Playwright 启动带插件的 Chromium，把固定测试页伪装成 chatgpt.com 打开，
 // 点「收藏」，检查下载下来的 PNG。测试页内容是编的（tests/fixtures/card-answer.html）。
 // 需要 Playwright 自带的 Chromium（正式版 Chrome 不支持命令行加载未打包插件）：npx playwright install chromium
-import { test, describe, before, after } from 'node:test';
+import { test, describe, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -1445,6 +1445,108 @@ describe('导出 PDF', () => {
       } finally {
         await last.evaluate(e => e.removeAttribute('data-is-streaming'));
       }
+    });
+  });
+
+  // 2026-12-10 常浩反馈：拉过 200px 松手后丝带不弹回，一直停在「松手只导PDF」（L-30）
+  describe('松手后丝带一定弹回（L-30）', () => {
+    let tp, rib;
+    const shape = () => rib.evaluate(b => ({ height: Math.round(b.getBoundingClientRect().height), text: b.textContent }));
+    const cards = () => tp.locator('clipper-dock .card').count();
+    const back = async () => {
+      await new Promise(r => setTimeout(r, 700));
+      const s = await shape();
+      assert.ok(s.height <= 60 && s.text === '', `丝带该弹回，实际 ${JSON.stringify(s)}`);
+    };
+    beforeEach(async () => {
+      tp = await ctx.newPage();
+      await tp.goto(THREAD_URL);
+      await tp.locator(`${MSG} clipper-ribbon`).first().waitFor({ state: 'attached' });
+      rib = tp.locator(`${MSG} clipper-ribbon button`).last();
+    });
+    afterEach(() => tp.close());
+
+    for (const [dy, what] of [[250, '只导 PDF'], [150, '整段收藏']]) {
+      test(`${what}：丝带先弹回原长，再开始读回答（读长回答会占住页面几秒，先读的话丝带就停在拉长的样子）`, async () => {
+        await rib.evaluate(b => {
+          // 进度卡一出来就是开始读了：记下这一刻丝带多长
+          new MutationObserver((_, o) => {
+            const root = document.querySelector('clipper-dock')?.shadowRoot;
+            if (!root?.querySelector('.card')) return;
+            o.disconnect();
+            window.__atStart = b.getBoundingClientRect().height;
+          }).observe(document.body, { childList: true });
+        });
+        await pull(tp, rib, dy);
+        await tp.waitForFunction(() => window.__atStart !== undefined, undefined, { timeout: 10_000 });
+        const h = await tp.evaluate(() => window.__atStart);
+        assert.ok(h <= 60, `开始读的时候丝带还有 ${h}px 长`);
+        await tp.locator('clipper-dock .card').filter({ has: tp.locator('.loc') }).first().waitFor({ timeout: 90_000 });
+      });
+    }
+
+    test('长回答只导 PDF：进度卡先画出来，再开始读', async () => {
+      // 回答撑长，读的时候占住页面 1 秒以上；逐帧看松手后多久画出进度卡
+      await rib.evaluate(b => {
+        const d = document.createElement('div');
+        d.innerHTML = Array.from({ length: 1500 }, (_, k) => `<p>第 ${k} 段 <b>加粗</b> <i>斜体</i> <code>code</code></p>`).join('');
+        b.getRootNode().host.parentElement.append(d);
+        const frames = (window.__frames = []);
+        const tick = () => { frames.push([performance.now(), !!document.querySelector('clipper-dock')?.shadowRoot.querySelector('.card')]); requestAnimationFrame(tick); };
+        tick();
+      });
+      await pull(tp, rib, 250);
+      await tp.locator('clipper-dock .card .loc').waitFor({ timeout: 60_000 });
+      const { block, shown } = await tp.evaluate(() => {
+        let block = 0, at = 0;
+        for (let i = 1; i < __frames.length; i++) if (__frames[i][0] - __frames[i - 1][0] > block) { block = __frames[i][0] - __frames[i - 1][0]; at = i; }
+        return { block, shown: __frames[at - 1][1] };
+      });
+      assert.ok(block > 500, `这条要有一段占住页面的读取才测得出来，实际最长 ${Math.round(block)}ms`);
+      assert.equal(shown, true, '占住页面之前进度卡就该画出来了');
+    });
+
+    test('网页拦下松手事件（stopPropagation）：照样弹回、照样导出', async () => {
+      await tp.evaluate(() => document.addEventListener('pointerup', e => e.stopPropagation()));
+      await pull(tp, rib, 250);
+      await back();
+      assert.equal(await cards(), 1, '该开始导出');
+      await tp.locator('clipper-dock .card .loc').waitFor({ timeout: 60_000 });
+    });
+
+    test('松手时鼠标在内嵌框架上：照样拉得动、照样弹回', async () => {
+      const b = await rib.boundingBox();
+      await tp.evaluate(([x, y]) => new Promise(ok => {
+        const f = document.createElement('iframe');
+        f.onload = ok;
+        f.srcdoc = '<body>内嵌框架</body>';
+        f.style.cssText = `position:fixed;left:${x - 20}px;top:${y + 80}px;width:400px;height:400px;z-index:9999;border:0`;
+        document.body.append(f);
+      }), [b.x, b.y]);
+      await pull(tp, rib, 250, false);
+      assert.equal((await shape()).text, '松手只导PDF', '移到框架上也该跟着变长');
+      await tp.mouse.up();
+      await back();
+      await tp.locator('clipper-dock .card .loc').waitFor({ timeout: 60_000 });
+    });
+
+    test('松手事件彻底丢了：鼠标一动就弹回，不收藏也不导出', async () => {
+      await pull(tp, rib, 250, false);
+      // 没按着键的移动，就是松手丢了之后页面收到的第一个事件
+      await tp.evaluate(() => window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, buttons: 0, clientX: 600, clientY: 300 })));
+      await back();
+      await tp.mouse.up();
+      await new Promise(r => setTimeout(r, 500));
+      assert.equal(await cards(), 0, '松手丢了不该替用户导出');
+    });
+
+    test('拖拽被系统取消（pointercancel）：弹回，不收藏也不导出', async () => {
+      await pull(tp, rib, 250, false);
+      await tp.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1 })));
+      await back();
+      await tp.mouse.up();
+      await new Promise(r => setTimeout(r, 500));
+      assert.equal(await cards(), 0, '取消不算松手');
     });
   });
 
