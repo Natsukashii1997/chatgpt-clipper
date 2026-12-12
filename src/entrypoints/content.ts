@@ -457,7 +457,7 @@ function missedText(m: Missed): string[] {
   return [m.images ? `长图里有 ${m.images} 张图没取到` : '', m.fonts ? `长图里有 ${m.fonts} 个字体没嵌进（换成了系统字体）` : ''].filter(Boolean);
 }
 
-/** 长图太长、比页面上 1 倍显示还小时写给用户看的话（#46：1 亿像素、44MB 以内照屏幕清晰度画，超过才缩小）。scale 是 renderPng 实际用的像素比 */
+/** 长图太长、比页面上 1 倍显示还小时写给用户看的话（#46：1 亿像素、40MB 以内照屏幕清晰度画，超过才缩小）。scale 是 renderPng 实际用的像素比 */
 function shrunkText(scale: number): string[] {
   return scale < 1 ? [`长图太长，缩小到页面大小的 ${Math.floor(scale * 100)}%`] : [];
 }

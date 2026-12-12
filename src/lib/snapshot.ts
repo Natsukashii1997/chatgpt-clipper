@@ -6,7 +6,7 @@ import { blobToDataUrl } from './dom';
 const SVGNS = 'http://www.w3.org/2000/svg';
 // 这些属性一律写全，不和默认值比较：Tailwind 预设 `border: 0 solid`，比较后会漏掉宽度 0，只剩 solid → 粗黑框（LESSONS L-01）
 const ALWAYS = /^(border-|outline-|fill|stroke|color$|background-color$|font-family$|font-size$|line-height$|width$|height$)/;
-// Chrome 画布单边上限 32767px：超过的长图分段画再拼（toPng）
+// 一张画布单边最多画多少：保守按 32767px（老版本 Chrome 的上限；2026-12-12 实测 Chromium 156 能到 65535）。超过的长图分段画再拼（renderPng）
 const MAX_CANVAS_SIDE = 32767;
 
 export interface Snapshot {
@@ -231,7 +231,8 @@ export interface Png { blob: Blob; scale: number; stitched: boolean }
 
 /** 栅格化成 PNG；像素比见 pngScale。放得进一张画布的整张画（和原来一样）；
  *  超过画布单边上限的分成一段段画，再拼成一张 PNG（#46：原来整张按比例缩到 32767px 以内，超长回答的字被压小）。
- *  文件超过 MAX_BYTES 的按比例再缩，最多试三次（PNG 大小看内容，像素数管不住，PR #48 审查 CLIP48-P2-03）。
+ *  文件超过 MAX_BYTES 的按比例再缩，最多试五次，还超就报错（这一步按失败算、笔记照存），不把超限的文件送出去：
+ *  消息超过上限时入库和退回下载都会失败，连笔记也存不下（PNG 大小看内容，像素数管不住，PR #48 审查 CLIP48-P2-03）。
  *  oneCanvas：照原来的做法缩到一张画布以内（给剪贴板用：Chrome 往剪贴板写太大的图会直接杀掉页面，L-31） */
 export async function renderPng(snap: Snapshot, dpr = devicePixelRatio, oneCanvas = false): Promise<Png> {
   const { width: w, height: h } = snap;
@@ -252,15 +253,17 @@ export async function renderPng(snap: Snapshot, dpr = devicePixelRatio, oneCanva
       canvas.getContext('2d')!.drawImage(img, 0, 0, W, H);
       blob = await canvasPng(canvas);
     }
-    if (blob.size <= MAX_BYTES || tries >= 3) return { blob, scale, stitched };
+    if (blob.size <= MAX_BYTES) return { blob, scale, stitched };
+    if (tries >= 5) throw new Error(`长图太大（缩到 ${Math.floor(scale * 100)}% 还有 ${Math.round(blob.size / 1e6)}MB），没有存`);
     scale *= Math.sqrt(MAX_BYTES / blob.size) * 0.95;
   }
 }
 
 // 一张长图最多多少像素。Vault 里的长图实测约 0.24 字节/像素（2026-12-12，57 张），1 亿像素约 24MB
 const MAX_PIXELS = 100_000_000;
-// 一张长图最多多大：写 Vault 时长图换成 data: 地址（大三分之一）和笔记放在一条消息里送后台，Chrome 单条消息上限 64MB，44MB 换算后约 59MB
-const MAX_BYTES = 44_000_000;
+// 一张长图最多多大：写 Vault 时长图换成 data: 地址（大三分之一）和笔记放在一条消息里送后台，Chrome 单条消息上限 64MiB（约 67MB）。
+// 40MB 换算后约 53MB，给笔记留约 14MB：笔记按 encodeURIComponent 放进 data: 地址，一个汉字占 9 个字符，约容得下 150 万字（Vault 里最长的笔记 12 万字节）
+const MAX_BYTES = 40_000_000;
 // 分段画时每段最多多少像素（1536 宽约 8192 行，画布约 50MB）；宽的回答每段行数少一些
 const BAND_PIXELS = 1536 * 8192;
 
@@ -275,7 +278,8 @@ async function stitchedPng(img: HTMLImageElement, W: number, H: number): Promise
   const compressed = new Response(z.readable).blob();
   // 中途出错时写入端被 abort，这个 promise 跟着失败：先挂上处理，免得报「未处理的拒绝」；正常时下面照常 await 拿结果（CLIP48-P2-01）
   compressed.catch(() => undefined);
-  const step = Math.max(256, Math.floor(BAND_PIXELS / W));
+  // 很窄的回答按像素数算出的行数会超过画布单边上限，要封顶（PR #48 审查 CLIP48-P2-04）
+  const step = Math.min(MAX_CANVAS_SIDE, Math.max(256, Math.floor(BAND_PIXELS / W)));
   let color = -1;
   try {
     for (let y = 0; y < H; y += step) {
