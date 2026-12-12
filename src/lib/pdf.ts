@@ -3,7 +3,7 @@
 // 这里只拼 HTML、分段送给后台；打印和存进「下载」在后台（background.ts printPdf）
 import { send } from './ask';
 import { escapeHtml as esc } from './dom';
-import { PART_CHARS } from './messages';
+import { PART_CHARS, type PdfStart, type TimedStep } from './messages';
 import { beijingTime } from './naming';
 import type { Snapshot } from './snapshot';
 
@@ -16,9 +16,11 @@ export interface PdfDoc { title: string; site: string; url: string; captured: Da
 /** 快照副本 → PdfAnswer。要在 embedResources 之后调（图片、字体已换成 data: 地址）。
  *  副本为画长图把每个元素的高度都写死了：分页时一块被挪到下一页，外层不会跟着变高，后面的内容就叠上来。
  *  所以有内容的元素改成高度随内容（没内容的色块、分隔线留着原高度），网格的行高也放开；
- *  有边框或底色、不到半页高的块（卡片、代码框、提示框）整块不拆页 */
-export function pdfAnswer(snap: Snapshot): PdfAnswer {
-  const root = snap.root.cloneNode(true) as HTMLElement;
+ *  有边框或底色、不到半页高的块（卡片、代码框、提示框）整块不拆页。
+ *  inPlace：快照之后不再用（只导 PDF，不画长图），直接改原快照、省一次整棵复制（#51）；
+ *  收藏时长图还要用这份快照，不传，改的是复制出来的一份 */
+export function pdfAnswer(snap: Snapshot, inPlace = false): PdfAnswer {
+  const root = inPlace ? snap.root : snap.root.cloneNode(true) as HTMLElement;
   for (const e of root.querySelectorAll<HTMLElement>('*')) {
     if (!(e instanceof HTMLElement) || /^(IMG|CANVAS|VIDEO|HR|STYLE)$/.test(e.tagName)) continue;
     const s = e.style, h = parseFloat(s.height) || 0;
@@ -57,16 +59,24 @@ export function pdfHtml(d: PdfDoc): string {
     + `<header><h1>${esc(d.title)}</h1><div class="meta">${esc(d.site)} · ${date} ${time}（北京时间）<br>${esc(d.url)}</div></header>${rounds}`;
 }
 
-/** 分段送到后台打印，存进「下载」：name 文件名（不带 .pdf）；printing：内容送完、开始打印时调（进度卡换到「存 PDF」一步）。
- *  返回页数和下载编号（「在访达中显示」用） */
-export async function exportPdf(d: PdfDoc, name: string, printing?: () => void): Promise<{ pages: number; id: number }> {
-  const html = pdfHtml(d), job = crypto.randomUUID();
+/** 分段送到后台打印，存进「下载」：name 文件名（不带 .pdf）；printing：内容送完、开始打印时调（进度卡换到「存 PDF」一步）；
+ *  start：从哪儿开始算用时、前面几步各用了多久（#51，没给就是点卡片上的「导出 PDF」、从现在算）。返回页数和下载编号（「在访达中显示」用） */
+export async function exportPdf(d: PdfDoc, name: string, printing?: () => void, start: PdfStart = { how: 'card', t0: Date.now(), steps: [] }): Promise<{ pages: number; id: number }> {
+  let t = performance.now();
+  const html = pdfHtml(d), job = crypto.randomUUID(), steps = addMs(start.steps, '排版', performance.now() - t);
   const width = Math.max(...d.rounds.flatMap(r => r.answers.map(a => ('width' in a ? a.width : 0))), 1);
+  t = performance.now();
   for (let i = 0; i < html.length; i += PART_CHARS) await send({ type: 'pdf-part', job, text: html.slice(i, i + PART_CHARS) }, 0);
   printing?.();
   // 不限时：后台打印的每一步自己有限时
-  const res = await send({ type: 'pdf', job, name, width }, 0);
+  const res = await send({ type: 'pdf', job, name, width, timing: { ...start, steps: addMs(steps, '送到后台', performance.now() - t) } }, 0);
   return { pages: res.pages, id: res.ids[0] ?? 0 };
+}
+
+/** 给某一步记上用时：已有这一步就加上去（「排版」分两段：排回答、拼整页） */
+function addMs(steps: TimedStep[], step: string, ms: number): TimedStep[] {
+  const has = steps.some(s => s.step === step);
+  return has ? steps.map(s => (s.step === step ? { step, ms: s.ms + Math.round(ms) } : s)) : [...steps, { step, ms: Math.round(ms) }];
 }
 
 // 快照里没有类名：「整块不拆」按标签挑，加上 pdfAnswer 里按边框、底色挑出来的框

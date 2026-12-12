@@ -385,7 +385,7 @@ async function snapAnswer(el: HTMLElement): Promise<{ snap: Snapshot; body: stri
 async function exportAnswer(el: HTMLElement) {
   if (threading) return;
   threading = true;
-  const card = progressCard(PDF_STEPS, '正在读这条回答…'), started = new Date();
+  const card = progressCard(PDF_STEPS, '正在读这条回答…'), started = new Date(), t0 = Date.now();
   const run = () => { card.close(); void exportAnswer(el); };
   let title = '';
   try {
@@ -394,13 +394,18 @@ async function exportAnswer(el: HTMLElement) {
     if (answerStreaming(el)) throw new Error('这条回答还在生成，等写完再拉');
     card.step(0, 'on');
     await nextFrame();   // 先让进度卡画出来，读长回答会占住页面几秒（L-30）
-    const id = await answerFingerprint(el), { snap, lost } = await snapAnswer(el);
+    let t = performance.now();
+    const id = await answerFingerprint(el), { snap, lost } = await snapAnswer(el), read = performance.now() - t;
     card.step(0, lost.length ? 'warn' : 'ok', '1 问 1 答');
     card.title('正在导出 PDF…');
     card.step(1, 'on');
     const name = folderName(title, started);
+    t = performance.now();
+    const answer = pdfAnswer(snap, true), layout = performance.now() - t;
+    // 各步用时交给后台记下（#51，设置页「自检」里看）
     const r = await exportPdf({ title, site: SITE_NAME, url: `${location.origin}${location.pathname}${clipHash(id)}`, captured: started,
-      rounds: [{ question, answers: [pdfAnswer(snap)] }] }, name, () => { card.step(1, 'ok'); card.step(2, 'on'); });
+      rounds: [{ question, answers: [answer] }] }, name, () => { card.step(1, 'ok'); card.step(2, 'on'); },
+    { how: 'pull', t0, steps: [{ step: '读回答', ms: Math.round(read) }, { step: '排版', ms: Math.round(layout) }] });
     card.step(2, 'ok', `${r.pages} 页`);
     card.finish(true, lost.length ? '已导出 PDF，但可能不完整' : '已导出 PDF，没进 Obsidian',
       { icon: '📄', head: `已存到「下载」· ${r.pages} 页`, sub: [`${name}.pdf`, ...lost].join('；'), warn: lost.length > 0 },

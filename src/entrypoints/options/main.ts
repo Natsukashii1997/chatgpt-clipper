@@ -1,9 +1,9 @@
 // 设置页：选一次 Vault 里的目标文件夹，句柄存 IndexedDB；授权失效时在这里重新授权（后台不能弹授权窗口）。
 // 浏览器不给完整路径，只能显示文件夹名。
 import { ask } from '@/lib/ask';
-import { BUILD } from '@/lib/messages';
+import { BUILD, type PdfTiming } from '@/lib/messages';
 import { beijingTime } from '@/lib/naming';
-import { diagnose, findDir, loadDir, loadWhere, saveDir, savePageDiag, saveWhere, type DiagStep, type DirState } from '@/lib/vault';
+import { diagnose, findDir, loadDir, loadPdfTimings, loadWhere, PDF_TIMINGS_KEEP, saveDir, savePageDiag, saveWhere, type DiagStep, type DirState } from '@/lib/vault';
 
 const $ = (id: string) => document.getElementById(id)!;
 const cur = $('cur'), pick = $('pick') as HTMLButtonElement, reauth = $('reauth') as HTMLButtonElement, msg = $('msg');
@@ -69,10 +69,22 @@ $('diag').addEventListener('click', async () => {
   const here = `设置页（打包于 ${stamp(BUILD)}）\n${lines(steps)}`;
   out.textContent = `${here}\n后台：检查中…`;
   const { res } = await ask({ type: 'diag' }, 20_000);
+  const pdf = await loadPdfTimings().then(pdfLines, (e: Error) => `最近导出 PDF：读不出（${e.message}）`);
   out.textContent = `${here}\n${res?.ok && res.diag
     ? `后台（打包于 ${stamp(res.diag.build)}${res.diag.build === BUILD ? '' : '，和设置页不是同一版，去扩展页点一下刷新'}）\n${lines(res.diag.steps)}`
-    : `后台：${res?.ok === false ? res.error : '无响应'}`}`;
+    : `后台：${res?.ok === false ? res.error : '无响应'}`}\n${pdf}`;
 });
+
+// 最近几次导出 PDF 各步的用时（#51）：每次两行，第一行时间、怎么导的、页数、全程，第二行按先后列各步
+function pdfLines(list: PdfTiming[]): string {
+  if (!list.length) return '最近导出 PDF：还没有记录（导一次 PDF 后再点自检）';
+  const one = (t: PdfTiming) => {
+    const at = beijingTime(new Date(t.at)), how = t.how === 'pull' ? '只导 PDF' : '收藏后导出';
+    const head = t.failed ? `没导成，停在「${t.failed}」` : `${t.pages} 页`;
+    return `  ${at.date} ${at.time} ${how} · ${head} · 全程 ${(t.total / 1000).toFixed(1)} 秒\n    ${t.steps.map(s => `${s.step} ${s.ms}ms`).join(' → ')}`;
+  };
+  return `最近导出 PDF（本机只留最近 ${PDF_TIMINGS_KEEP} 次，新的在前）\n${list.map(one).join('\n')}`;
+}
 
 void render();
 void loadWhere().then(v => { where.value = v; void checkWhere(false); });

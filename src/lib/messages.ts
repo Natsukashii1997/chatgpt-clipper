@@ -30,9 +30,9 @@ export interface Messages {
   'thread-end': { req: { id: string; folder: string; job: string; note: DownloadFile; images: string[] }; res: { path: string; open: string } };
   'thread-cancel': { req: { job: string }; res: object };
   // 导出 PDF（FR-15）：排好的 HTML 可能很大（图片都内嵌了），分段送到后台；最后一条 pdf 让后台打印、存进「下载」。
-  // name 文件名（不带 .pdf），width 回答排版宽度（按 A4 版心缩放）；返回下载编号和页数
+  // name 文件名（不带 .pdf），width 回答排版宽度（按 A4 版心缩放）；timing 内容脚本这边的用时（后台接着记打印各步，#51）；返回下载编号和页数
   'pdf-part': { req: { job: string; text: string }; res: object };
-  pdf: { req: { job: string; name: string; width: number }; res: { ids: number[]; pages: number } };
+  pdf: { req: { job: string; name: string; width: number; timing?: PdfStart }; res: { ids: number[]; pages: number } };
 }
 export type Kind = keyof Messages;
 export type Req<K extends Kind = Kind> = { [T in K]: { type: T } & Messages[T]['req'] }[K];
@@ -45,6 +45,15 @@ export type Reply<K extends Kind = Kind> = Ok<K> | Failure;
 /** 自检结果：build 是这份代码的打包时间（看浏览器里跑的是不是最新版），steps 是每一步通不通、用时（毫秒）；page 是设置页上一次自检的结果 */
 export interface DiagStep { step: string; ms: number; out: string }
 export interface Diag { build: string; steps: DiagStep[]; page?: { at: number; steps: DiagStep[] } }
+/** 导出 PDF 一次各步的用时（#51）：本机留最近 PDF_TIMINGS_KEEP 次（vault/diag.ts），设置页「自检」里显示。
+ *  只有时间、用时、页数和成败，不带标题、内容、文件名（AGENTS.md 隐私规则）。
+ *  how：pull 拉丝带只导 PDF，card 收藏后点卡片上的「导出 PDF」；total 从松手或点按钮到存进下载（毫秒）；failed 没导成时停在哪一步 */
+export interface TimedStep { step: string; ms: number }
+export type PdfHow = 'pull' | 'card';
+export interface PdfTiming { at: number; how: PdfHow; pages: number; total: number; steps: TimedStep[]; failed?: string }
+/** 内容脚本交给后台的那一半：t0 开始的时刻（Date.now()），steps 读回答、排版、送到后台各用了多久 */
+export interface PdfStart { how: PdfHow; t0: number; steps: TimedStep[] }
+
 /** 打包时间（ISO），wxt.config.ts 在打包时写入 */
 declare const __BUILD__: string;
 export const BUILD = __BUILD__;

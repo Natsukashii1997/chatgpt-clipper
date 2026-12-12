@@ -16,6 +16,8 @@ export const PENDING = 'pending-write';
 export const THREAD_JOB = 'thread-job:', THREAD_FOLDER = 'thread-folder:';
 /** 设置页上一次自检的结果（diag.ts） */
 export const PAGE_DIAG = 'diag:page';
+/** 最近几次导出 PDF 各步的用时，新的在前（diag.ts，#51） */
+export const PDF_TIMINGS = 'pdf-timings';
 
 // 到时不只是不等了，还要中止事务、关掉连接：卡住的读事务不结束，同一个库后面所有的写都排在它后面一起卡
 // （2026-11-20：读文件夹句柄卡住后，设置页重新选文件夹也存不进，L-26）
