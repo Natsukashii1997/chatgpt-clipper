@@ -1597,10 +1597,11 @@ describe('导出 PDF', () => {
     }
 
     test('长回答只导 PDF：进度卡先画出来，再开始读', async () => {
-      // 回答撑长，读的时候占住页面 1 秒以上；逐帧看松手后多久画出进度卡
+      // 回答撑长，读的时候占住页面 1 秒以上；逐帧看松手后多久画出进度卡。
+      // #46 快照读样式提速后，1500 段最长只占住约 490ms、够不着下面 500ms 的前提，加到 4000 段
       await rib.evaluate(b => {
         const d = document.createElement('div');
-        d.innerHTML = Array.from({ length: 1500 }, (_, k) => `<p>第 ${k} 段 <b>加粗</b> <i>斜体</i> <code>code</code></p>`).join('');
+        d.innerHTML = Array.from({ length: 4000 }, (_, k) => `<p>第 ${k} 段 <b>加粗</b> <i>斜体</i> <code>code</code></p>`).join('');
         b.getRootNode().host.parentElement.append(d);
         const frames = (window.__frames = []);
         const tick = () => { frames.push([performance.now(), !!document.querySelector('clipper-dock')?.shadowRoot.querySelector('.card')]); requestAnimationFrame(tick); };
