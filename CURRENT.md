@@ -1,6 +1,6 @@
 # 当前状态
 
-当前阶段目标：导出 PDF 两项小改进（#51）：只导 PDF 时少复制一遍快照；本机记下每次导出各步用时、在设置页「自检」里显示。常浩看过改动确认回「都按推荐」，PR #52 已合并（`e130a72`），已登记 DECIDED.md；主目录 2026-12-12 11:25 重新构建，等常浩刷新插件后在真实 Chrome 里导一次 PDF、看自检。
+当前阶段目标：导出 PDF 两项小改进（#51）：只导 PDF 时少复制一遍快照；本机记下每次导出各步用时、在设置页「自检」里显示。PR #52 已合并（`e130a72`），已登记 DECIDED.md；常浩 11:4x 刷新插件后 Claude 在真实 Chrome 里代验通过（S0、S9），常浩点「自检」截图看到这次各步用时。等常浩回「验收」。
 
 更新：2026-12-12。上一阶段（超长长图分段拼接、快照读样式提速，#46 / PR #48）已验收收尾。
 
@@ -28,13 +28,14 @@
 
 
 
-## 导出 PDF：只导 PDF 少复制一遍快照；本机记下各步用时（2026-12-12，Claude，上一个会话按常浩说的「PDF 有能优化的地方可以继续推进」派单；常浩看过改动确认回「都按推荐」，PR #52 已合并 `e130a72`，已登记 DECIDED.md；待刷新插件后代验）
+## 导出 PDF：只导 PDF 少复制一遍快照；本机记下各步用时（2026-12-12，Claude，上一个会话按常浩说的「PDF 有能优化的地方可以继续推进」派单；常浩看过改动确认回「都按推荐」，PR #52 已合并 `e130a72`，已登记 DECIDED.md；真实 Chrome 代验通过，等常浩回「验收」）
 
 - 时间：开工 `2026-12-12 10:31`（建分支时 `date` 记录）。★ 来由：#48 交接遗留⑤的两条建议。真实 Chrome 里只导 PDF 一条 36275px 的回答全程 13.2 秒，后台打印各步各占多少只打在后台控制台，看不到。
 - 改了哪些文件：`src/lib/pdf.ts`（`pdfAnswer` 加 `inPlace`：只导 PDF 直接改原快照；`exportPdf` 记排版、送到后台用时，随 `pdf` 消息带给后台）；`src/entrypoints/content.ts`（只导 PDF 用 `inPlace`，记读回答、排版用时）；`src/entrypoints/background.ts`（`printPdf` 四步用时记进记录，导完不论成败写进本机）；`src/lib/messages.ts`（`PdfTiming` 等类型，留 20 次）；`src/lib/vault/store.ts`、`src/lib/vault/diag.ts`（键 `pdf-timings`，读写函数，读和写在同一事务）；`src/entrypoints/options/main.ts`（「自检」结果最后列「最近导出 PDF」）；`tests/e2e.test.mjs`（新增两条，「某一步一直不完成」补查用时记录）；`docs/PRD.md` FR-15；`docs/acceptance/真实Chrome冒烟清单.md` S9；本文件。
 - 测试：`npm run build && node --test tests/*.test.mjs` 原样结果 `ℹ tests 119` / `ℹ pass 119` / `ℹ fail 0`（`full.txt`，开始时 1 分钟负载 2.91；原 117 条 + 新 2 条）；审查后补改再跑 `ℹ tests 121` / `ℹ pass 121` / `ℹ fail 0`（`full-2.txt`，负载 2.90）；`npx tsc --noEmit` 无报错。第一次全量 `ℹ fail 2`：`vault.test.mjs`、`vault-save.test.mjs` 加载即报 `__BUILD__ is not defined`，是我让 `vault/diag.ts` 从 `messages.ts` 取了常量（原来只取类型），常量挪进 `diag.ts` 后通过。反向验证：「不再复制快照」那条在旧代码下红（`1 !== 0`，`red-old-code.txt`）；「记下各步用时」那条在第 1 项提交的代码上红（`red-timings-old-code.txt`）。证据目录 `~/Library/Application Support/chatgpt-clipper/evidence/2026-12-12-issue-51/`。
 - 验证：只在替身上（无头 Chromium + 测试页）。① 新旧两版构建各导同两条回答（ChatGPT 测试页、Claude 长对话测试页）：页数相同（12、1），文字只差导出时间一行，ChatGPT 那份 12 页里第 2–12 页逐像素相同、第 1 页差在时间（`old-vs-new/`）。② 设置页实际导两次后点「自检」截图 `options-diag-new.png`：只导 PDF 全程 1.4 秒，读回答 567ms、排版 12ms、送到后台 14ms、打开打印页 258ms、接上调试 0ms、打印 384ms、存进下载 35ms。未在真实 Chrome 验证。
-- 截图：证据目录 `options-diag-new.png`（设置页「自检」结果，1440×900、像素比 2）。
+- 真实 Chrome 代验（2026-12-12 11:4x，常浩刷新插件后，Claude in Chrome）：S0 通过（`clipper-diag` 回读页面脚本和后台都是 `2026-12-12T03:25:07.239Z`，入库七步全通）；S9 通过（ChatGPT「梳理Hermes数字分身流程」第 2 条回答，1577px 高，往下拉约 270px：1.1 秒「已导出 PDF，没进 Obsidian ✓ 读回答 1 问 1 答 ✓ 排版 ✓ 存 PDF 2 页」，「下载」里「2026-12-12 Obsidian K2-05 v1.3 · 正式独立复核.pdf」2 页、生成于 11:47:43）。设置页 Claude in Chrome 打不开（`chrome-extension://` 被改写成 https），由常浩点「自检」截图：「最近导出 PDF」第一条「2026-12-12 11:47 只导 PDF · 2 页 · 全程 1.0 秒」，读回答 123ms → 排版 6ms → 送到后台 11ms → 打开打印页 200ms → 接上调试 1ms → 打印 629ms → 存进下载 40ms，七步合计 1010ms 和全程对得上；原有自检各步都在、都通。代验留下：「下载」里那份 PDF，留不留由常浩定。
+- 截图：证据目录 `options-diag-new.png`（替身环境，1440×900、像素比 2）、`real-options-diag.png`（常浩真实 Chrome 的自检结果）。
 - 发布与回读：无需发布（自用插件）；主目录 `npm run build`，打包时间 `2026-12-12T03:25:07.239Z`；等常浩刷新插件后用 `clipper-diag` 回读。退回：合并前的构建备份在证据目录 `chrome-mv3-before/`。
 - 与授权不一致之处、遗留问题、范围外发现：① 「自检」里加「最近导出 PDF」一块碰到已定内容（DECIDED 2026-11-20 那行），已发改动确认，常浩没回复前不合并。② 整段收藏的 `readAnswer()` 也是画完长图才排 PDF、之后不再用快照，同样可以不复制；任务只点名只导 PDF，没动。③ 步骤那一行在设置页 560px 宽的框里会折行。④ 第一次单跑新用例时没匹配到用例名（插入用例失败了），跑了 10 分钟没结束被我停掉，原因没查。⑤ 收藏后点「导出 PDF」那条路的「排版」只算拼整页，排回答那步在收藏时就做了，所以常是 0ms。⑥ ChatGPT High 审查（审查链 `r1a2683098a607`）第 1 轮通过、无 P0/P1，提了三条 P2，通过后补改未复审：P2-02 开打印用的标签页纳入第 1 步计时和限时，开不出来也会到时停下、记下（新用例，改前代码下红 `red-p2-02.txt`）；P2-03 记录按开始时间排、不按导完先后（`tests/vault.test.mjs` 新用例）；P2-01 读回答、排版、送内容时就失败的不记，没改：要给内容脚本新开一条写本机数据库的消息，卡片上已写明失败原因，PRD 口径改成「进了后台打印的导出」。
 - 本轮新坑：无。
