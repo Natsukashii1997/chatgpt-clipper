@@ -3,11 +3,14 @@
 
 export interface ToolbarState { ok: boolean; title: string }
 
-/** version 是扩展页上显示的版本；problem 是写不进 Obsidian 的原因，没有就是正常 */
-export function toolbarState(version: string, problem?: string): ToolbarState {
+/** 写入授权查不出、只试读得通时的说明（#55 审查 CLIP55-P1-01）：读得通不代表写得进，不按正常显示 */
+export const UNCONFIRMED = '浏览器查不出 Obsidian 文件夹的写入授权（文件夹读得通）';
+
+/** version 是扩展页上显示的版本；problem 是写不进 Obsidian 的原因，没有就是正常；then 是这时收藏会怎样 */
+export function toolbarState(version: string, problem?: string, then = '现在收藏只会下载到电脑'): ToolbarState {
   const head = `AI 回答收藏器 ${version}`;
   return problem
-    ? { ok: false, title: `${head}\n有问题：${problem}。现在收藏只会下载到电脑，点这个图标打开设置页处理` }
+    ? { ok: false, title: `${head}\n有问题：${problem}。${then}，点这个图标打开设置页处理` }
     : { ok: true, title: `${head}\n正常：收藏会写进 Obsidian` };
 }
 

@@ -55,14 +55,15 @@ async function probeDir(dir: FileSystemDirectoryHandle, ms: number): Promise<Dir
 
 /** 取出设置页存的文件夹并查授权。真实 Chrome 里这一段一直不回过（2026-11-20：入库一直转圈、设置页停在「未选择」），
  *  取文件夹、查授权合计限时 5 秒（取文件夹卡住时 dir 为空，并中止那次读）；查授权不回就改成试读文件夹（再限时 3 秒），
- *  都不回才算 'stuck'，由调用方写明并让用户重新选文件夹 */
-export async function findDir(): Promise<{ dir?: FileSystemDirectoryHandle; state: DirState; waited: number }> {
+ *  都不回才算 'stuck'，由调用方写明并让用户重新选文件夹。
+ *  probed：授权是试读得出的（读得通不代表写得进），收藏照常试着写，工具栏图标不按正常显示（#55 审查 CLIP55-P1-01） */
+export async function findDir(): Promise<{ dir?: FileSystemDirectoryHandle; state: DirState; waited: number; probed?: boolean }> {
   const ms = limit('dir'), t0 = performance.now();
   try {
     const dir = await loadDir(ms);
     if (!dir) return { state: 'none', waited: ms };
     const probe = Math.min(ms, 3_000);
-    if (permStuck) return { dir, state: await probeDir(dir, probe), waited: probe };
+    if (permStuck) return { dir, state: await probeDir(dir, probe), waited: probe, probed: true };
     try {
       // 查授权平常几毫秒就回，最多等 2 秒
       const left = Math.max(1, Math.min(2_000, ms - (performance.now() - t0)));
@@ -70,7 +71,7 @@ export async function findDir(): Promise<{ dir?: FileSystemDirectoryHandle; stat
     } catch (e) {
       if (!(e instanceof Stuck)) throw e;
       permStuck = true;
-      return { dir, state: await probeDir(dir, probe), waited: ms };
+      return { dir, state: await probeDir(dir, probe), waited: ms, probed: true };
     }
   } catch (e) {
     if (!(e instanceof Stuck)) throw e;

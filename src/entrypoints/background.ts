@@ -1,6 +1,6 @@
 import { BUILD, DOWNLOAD_ROOT, PAGES, PART_CHARS, type DiagStep, type DownloadFile, type Failure, type Kind, type Messages, type PdfStart, type PrintPart, type Req, type TimedStep } from '@/lib/messages';
 import { limit, Stuck, within } from '@/lib/timeout';
-import { grayPixels, toolbarState } from '@/lib/toolbar';
+import { grayPixels, toolbarState, UNCONFIRMED } from '@/lib/toolbar';
 import { beginThread, cancelThread, diagnose, endThread, findDir, getSaved, loadPageDiag, loadWhere, obsidianUrl, saveCollection, savePdfTiming, stageThreadFile } from '@/lib/vault';
 
 export default defineBackground(() => {
@@ -13,7 +13,8 @@ export default defineBackground(() => {
     if (reason === 'install' || reason === 'update') void reinject();
   });
   // 工具栏图标（#55）：后台每次启动（含浏览器启动、插件安装和更新）判断一次；点图标打开设置页
-  browser.runtime.onStartup.addListener(() => void refreshToolbar());
+  // 有这个监听，浏览器启动时 Chrome 才会唤醒后台；唤醒后下面那次判断就够了，这里不再判断一次
+  browser.runtime.onStartup.addListener(() => {});
   browser.action.onClicked.addListener(() => void browser.runtime.openOptionsPage());
   void refreshToolbar();
 });
@@ -37,18 +38,22 @@ async function loadGrayIcon(): Promise<Record<number, ImageData>> {
 }
 // 一次判断完再开始下一次，后发生的结果不会被先开始的那次盖掉
 let toolbarQueue: Promise<unknown> = Promise.resolve();
-function refreshToolbar(): Promise<{ normal: boolean; title: string }> {
+// 从不失败：判断、写提示、换图标各自兜底；shown 是图标和提示是否都换上了（#55 审查 CLIP55-P2-03）
+function refreshToolbar(): Promise<{ normal: boolean; title: string; shown: boolean }> {
+  const warn = (what: string) => (e: unknown) => { console.warn(`[chatgpt-clipper] 工具栏${what}`, e instanceof Error ? e.message : String(e)); return false; };
   const run = async () => {
     const v = await vaultDir().catch((e: Error) => ({ ok: false as const, error: e.message }));
-    const m = browser.runtime.getManifest();
-    const st = toolbarState(m.version_name ?? m.version, 'ok' in v ? v.error : undefined);
-    await browser.action.setTitle({ title: st.title });
-    await browser.action.setIcon(st.ok ? { path: COLOR_ICON } : { imageData: await loadGrayIcon() })
-      .catch((e: Error) => console.warn('[chatgpt-clipper] 工具栏图标没换上', e.message));
-    return { normal: st.ok, title: st.title };
+    const m = browser.runtime.getManifest(), version = m.version_name ?? m.version;
+    const st = 'ok' in v ? toolbarState(version, v.error)
+      : v.probed ? toolbarState(version, UNCONFIRMED, '收藏会先试着写进 Obsidian，写不进就下载到电脑')
+      : toolbarState(version);
+    const titled = await browser.action.setTitle({ title: st.title }).then(() => true, warn('提示没换上'));
+    const iconed = await (async () => browser.action.setIcon(st.ok ? { path: COLOR_ICON } : { imageData: await loadGrayIcon() }))()
+      .then(() => true, warn('图标没换上'));
+    return { normal: st.ok, title: st.title, shown: titled && iconed };
   };
-  const p = toolbarQueue.then(run, run);
-  toolbarQueue = p.catch(() => {});
+  const p = toolbarQueue.then(run, run).catch((e: unknown) => ({ normal: false, title: '', shown: warn('判断出错')(e) }));
+  toolbarQueue = p;
   return p;
 }
 
@@ -66,9 +71,14 @@ async function reinject() {
 async function handle(msg: Req, own = false): Promise<unknown> {
   const run = handlers[msg.type] as ((m: Req, own: boolean) => Promise<object | Failure>) | undefined;
   if (!run) return { ok: false, error: '未知消息' };
-  const res = await run(msg, own);
-  // 收藏、整段收藏写完（不论成败）重新判断工具栏图标（#55）
-  if (msg.type === 'save' || msg.type === 'thread-begin' || msg.type === 'thread-end') void refreshToolbar();
+  let res: object | Failure | undefined;
+  try {
+    res = await run(msg, own);
+  } finally {
+    // 收藏、整段收藏写完重新判断工具栏图标，抛错也判断；整段收藏传图只在失败时判断（#55，审查 CLIP55-P2-02）
+    const failed = !res || ('ok' in res && !res.ok);
+    if (msg.type === 'save' || msg.type === 'thread-begin' || msg.type === 'thread-end' || (msg.type === 'thread-file' && failed)) void refreshToolbar();
+  }
   return 'ok' in res ? res : { ok: true, ...res };
 }
 
@@ -151,13 +161,13 @@ const handlers: Handlers = {
 };
 
 /** 写 Vault 之前：取出文件夹并确认有授权；不行就给出失败原因（去设置页能解决的带 code） */
-async function vaultDir(): Promise<{ dir: FileSystemDirectoryHandle } | Failure> {
-  const { dir, state, waited } = await findDir();
+async function vaultDir(): Promise<{ dir: FileSystemDirectoryHandle; probed?: boolean } | Failure> {
+  const { dir, state, waited, probed } = await findDir();
   if (state === 'stuck') return { ok: false, code: 'no-permission',
     error: `读不出${dir ? `文件夹「${dir.name}」` : ' Vault 文件夹'}的授权（浏览器 ${waited / 1000} 秒没回应），去设置页重新选一次文件夹` };
   if (!dir) return { ok: false, code: 'no-folder', error: '还没选 Vault 文件夹' };
   if (state !== 'granted') return { ok: false, code: 'no-permission', error: `文件夹「${dir.name}」的授权已失效` };
-  return { dir };
+  return { dir, probed };
 }
 
 /** 内容脚本送来的文件都是 data: 地址。别的地址不取、不下载：后台有图片域名的权限，不替别人取东西 */
