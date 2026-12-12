@@ -1,0 +1,11 @@
+{
+  "说明": [
+    "推送前检查的实现在 agent-kit git-hooks/（写法见那里的 config.mjs），本仓库只写和默认值不同的地方（2026-12-12 从本仓库自己的 scripts/check-rules.mjs 副本迁来，#49）。",
+    "推送前跳过端到端测试 e2e.test.mjs：要先构建、开 Chromium，约 5 分钟，合并前按《工程流程》第 5 节在干净 worktree 跑 npm run build && npm test。",
+    "依赖白名单：wxt（MV3 插件构建，PRD 第 5 节技术栈）、typescript（类型检查）、playwright（带插件跑固定测试页，M1 ②），和迁移前一样。"
+  ],
+  "prePushTests": "node --test $(ls tests/*.test.mjs | grep -v e2e)",
+  "checkRules": {
+    "allowedDeps": ["wxt", "typescript", "playwright"]
+  }
+}
