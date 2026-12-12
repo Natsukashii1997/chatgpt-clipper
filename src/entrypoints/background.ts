@@ -1,6 +1,6 @@
-import { BUILD, DOWNLOAD_ROOT, PAGES, PART_CHARS, type DiagStep, type DownloadFile, type Failure, type Kind, type Messages, type PrintPart, type Req } from '@/lib/messages';
+import { BUILD, DOWNLOAD_ROOT, PAGES, PART_CHARS, type DiagStep, type DownloadFile, type Failure, type Kind, type Messages, type PdfStart, type PrintPart, type Req, type TimedStep } from '@/lib/messages';
 import { limit, Stuck, within } from '@/lib/timeout';
-import { beginThread, cancelThread, diagnose, endThread, findDir, getSaved, loadPageDiag, loadWhere, obsidianUrl, saveCollection, stageThreadFile } from '@/lib/vault';
+import { beginThread, cancelThread, diagnose, endThread, findDir, getSaved, loadPageDiag, loadWhere, obsidianUrl, saveCollection, savePdfTiming, stageThreadFile } from '@/lib/vault';
 
 export default defineBackground(() => {
   browser.runtime.onMessage.addListener((msg: Req, sender, reply: (r: unknown) => void) => {
@@ -102,7 +102,7 @@ const handlers: Handlers = {
     const html = pdfParts.get(msg.job) ?? '';
     pdfParts.delete(msg.job);
     if (!html) return { ok: false, error: '要导出的内容没送到后台' };
-    return printPdf(html, msg.name, msg.width);
+    return printPdf(html, msg.name, msg.width, msg.timing);
   },
 };
 
@@ -155,41 +155,55 @@ const PRINT_WIDTH = 703;
 // （2026-11-10 常浩在真实 Chrome 里卡住过，原因未查清）
 
 /** 在后台标签页里打开插件自己的打印页，放进 HTML，接上 debugger 用 Page.printToPDF 打印（不弹打印框），
- *  存进「下载」根目录（重名加序号），导完断开、关掉标签页。返回下载编号和页数 */
-async function printPdf(html: string, name: string, width: number): Promise<{ ids: number[]; pages: number }> {
-  const tab = await browser.tabs.create({ url: browser.runtime.getURL('/print.html'), active: false });
-  const target = { tabId: tab.id! };
-  let attached = false;
+ *  存进「下载」根目录（重名加序号），导完断开、关掉标签页。返回下载编号和页数。
+ *  start：内容脚本那边的用时；导完（导成没导成都算）连同这边四步的用时记进本机，设置页「自检」里看（#51） */
+async function printPdf(html: string, name: string, width: number, start?: PdfStart): Promise<{ ids: number[]; pages: number }> {
+  const rec: Rec = { steps: [...(start?.steps ?? [])] };
+  let attached = false, pages = 0, done = false, tabId: number | undefined;
   try {
-    await step(1, '打开打印页', limit('pdfOpen'), (async () => {
+    const tab = await browser.tabs.create({ url: browser.runtime.getURL('/print.html'), active: false });
+    tabId = tab.id!;
+    const target = { tabId };
+    await step(rec, 1, '打开打印页', limit('pdfOpen'), (async () => {
       for (let i = 0; i < html.length || i === 0; i += PART_CHARS)
-        await toPrintPage(tab.id!, { type: 'print-part', text: html.slice(i, i + PART_CHARS), last: i + PART_CHARS >= html.length });
+        await toPrintPage(tabId!, { type: 'print-part', text: html.slice(i, i + PART_CHARS), last: i + PART_CHARS >= html.length });
     })());
-    await step(2, '接上调试', limit('pdfAttach'), browser.debugger.attach(target, '1.3'));
+    await step(rec, 2, '接上调试', limit('pdfAttach'), browser.debugger.attach(target, '1.3'));
     attached = true;
-    const { data } = (await step(3, '打印', limit('pdfPrint'), browser.debugger.sendCommand(target, 'Page.printToPDF',
+    const { data } = (await step(rec, 3, '打印', limit('pdfPrint'), browser.debugger.sendCommand(target, 'Page.printToPDF',
       { ...A4, printBackground: true, scale: Math.max(0.1, Math.min(1, PRINT_WIDTH / Math.max(width, 1))) }))) as { data: string };
-    const pages = atob(data).match(/\/Type\s*\/Page(?![s\w])/g)?.length ?? 0;
-    const id = await step(4, '存进下载', limit('pdfSave'),
+    pages = atob(data).match(/\/Type\s*\/Page(?![s\w])/g)?.length ?? 0;
+    const id = await step(rec, 4, '存进下载', limit('pdfSave'),
       browser.downloads.download({ url: `data:application/pdf;base64,${data}`, filename: `${name}.pdf`, conflictAction: 'uniquify', saveAs: false }));
+    done = true;
     return { ids: [id], pages };
   } finally {
-    if (attached) await browser.debugger.detach(target).catch(() => undefined);
-    await browser.tabs.remove(tab.id!).catch(() => undefined);
+    if (attached) await browser.debugger.detach({ tabId }).catch(() => undefined);
+    if (tabId !== undefined) await browser.tabs.remove(tabId).catch(() => undefined);
+    // 只记用时、页数和成败，不记标题、内容、文件名；记不下不影响这次导出
+    if (start) void savePdfTiming({ at: start.t0, how: start.how, pages, total: Date.now() - start.t0, steps: rec.steps,
+      ...(done ? {} : { failed: rec.failed ?? '打开打印页' }) })
+      .catch((e: Error) => console.warn('[chatgpt-clipper] 导出 PDF 的用时没记下', e.message));
   }
 }
 
-/** 导出的一步：超时或出错都报「第 n 步「名字」…」；每步用时打在后台控制台，便于排查 */
-async function step<T>(no: number, name: string, ms: number, work: Promise<T>): Promise<T> {
+/** 一次导出的用时记录：各步用了多久；failed 出错或超时的那一步 */
+interface Rec { steps: TimedStep[]; failed?: string }
+
+/** 导出的一步：超时或出错都报「第 n 步「名字」…」；每步用时记进 rec，也打在后台控制台 */
+async function step<T>(rec: Rec, no: number, name: string, ms: number, work: Promise<T>): Promise<T> {
   const t0 = performance.now();
   try {
     return await within(name, ms, work);
   } catch (e) {
+    rec.failed = name;
     if (e instanceof Stuck) throw new Error(`第 ${no} 步「${name}」超过 ${ms / 1000} 秒没完成，点「重试」再导一次`);
     const msg = e instanceof Error ? e.message : String(e);
     throw new Error(`第 ${no} 步「${name}」：${debuggerError(msg)}`);
   } finally {
-    console.info(`[chatgpt-clipper] 导出 PDF 第 ${no} 步「${name}」用了 ${Math.round(performance.now() - t0)}ms`);
+    const used = Math.round(performance.now() - t0);
+    rec.steps.push({ step: name, ms: used });
+    console.info(`[chatgpt-clipper] 导出 PDF 第 ${no} 步「${name}」用了 ${used}ms`);
   }
 }
 

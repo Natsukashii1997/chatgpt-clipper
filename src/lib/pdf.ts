@@ -3,7 +3,7 @@
 // 这里只拼 HTML、分段送给后台；打印和存进「下载」在后台（background.ts printPdf）
 import { send } from './ask';
 import { escapeHtml as esc } from './dom';
-import { PART_CHARS } from './messages';
+import { PART_CHARS, type PdfStart, type TimedStep } from './messages';
 import { beijingTime } from './naming';
 import type { Snapshot } from './snapshot';
 
@@ -59,16 +59,24 @@ export function pdfHtml(d: PdfDoc): string {
     + `<header><h1>${esc(d.title)}</h1><div class="meta">${esc(d.site)} · ${date} ${time}（北京时间）<br>${esc(d.url)}</div></header>${rounds}`;
 }
 
-/** 分段送到后台打印，存进「下载」：name 文件名（不带 .pdf）；printing：内容送完、开始打印时调（进度卡换到「存 PDF」一步）。
- *  返回页数和下载编号（「在访达中显示」用） */
-export async function exportPdf(d: PdfDoc, name: string, printing?: () => void): Promise<{ pages: number; id: number }> {
-  const html = pdfHtml(d), job = crypto.randomUUID();
+/** 分段送到后台打印，存进「下载」：name 文件名（不带 .pdf）；printing：内容送完、开始打印时调（进度卡换到「存 PDF」一步）；
+ *  start：从哪儿开始算用时、前面几步各用了多久（#51，没给就是点卡片上的「导出 PDF」、从现在算）。返回页数和下载编号（「在访达中显示」用） */
+export async function exportPdf(d: PdfDoc, name: string, printing?: () => void, start: PdfStart = { how: 'card', t0: Date.now(), steps: [] }): Promise<{ pages: number; id: number }> {
+  let t = performance.now();
+  const html = pdfHtml(d), job = crypto.randomUUID(), steps = addMs(start.steps, '排版', performance.now() - t);
   const width = Math.max(...d.rounds.flatMap(r => r.answers.map(a => ('width' in a ? a.width : 0))), 1);
+  t = performance.now();
   for (let i = 0; i < html.length; i += PART_CHARS) await send({ type: 'pdf-part', job, text: html.slice(i, i + PART_CHARS) }, 0);
   printing?.();
   // 不限时：后台打印的每一步自己有限时
-  const res = await send({ type: 'pdf', job, name, width }, 0);
+  const res = await send({ type: 'pdf', job, name, width, timing: { ...start, steps: addMs(steps, '送到后台', performance.now() - t) } }, 0);
   return { pages: res.pages, id: res.ids[0] ?? 0 };
+}
+
+/** 给某一步记上用时：已有这一步就加上去（「排版」分两段：排回答、拼整页） */
+function addMs(steps: TimedStep[], step: string, ms: number): TimedStep[] {
+  const has = steps.some(s => s.step === step);
+  return has ? steps.map(s => (s.step === step ? { step, ms: s.ms + Math.round(ms) } : s)) : [...steps, { step, ms: Math.round(ms) }];
 }
 
 // 快照里没有类名：「整块不拆」按标签挑，加上 pdfAnswer 里按边框、底色挑出来的框

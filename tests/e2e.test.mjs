@@ -1381,6 +1381,18 @@ describe('导出 PDF', () => {
     await pg.mouse.move(x, y + dy, { steps: 10 });
     if (release) await pg.mouse.up();
   };
+  // 本机记下的导出 PDF 用时（#51，新的在前）。后台导完才写，等到 ok(列表) 成立为止
+  const timings = async (ok = () => true) => {
+    for (let i = 0; ; i++) {
+      const list = await sw.evaluate(() => new Promise((resolve, reject) => {
+        const open = indexedDB.open('chatgpt-clipper', 1);
+        open.onsuccess = () => { const req = open.result.transaction('kv').objectStore('kv').get('pdf-timings'); req.onsuccess = () => resolve(req.result ?? []); req.onerror = reject; };
+        open.onerror = reject;
+      }));
+      if (ok(list) || i >= 50) return list;
+      await new Promise(r => setTimeout(r, 100));
+    }
+  };
   // Vault 文件夹里的条目名（只导 PDF 不该多出任何东西）
   const vaultNames = () => sw.evaluate(async () => {
     const out = [];
@@ -1570,6 +1582,49 @@ describe('导出 PDF', () => {
       const card = await collectCard(tp, `${MSG} clipper-ribbon button >> nth=-1`);
       assert.match(await card.innerText(), /入库/);
       assert.equal(await inContent('count'), 1, '收藏时排 PDF 该复制一份快照，长图用的那份不动');
+    });
+
+    // #51：后台打印各步的用时原来只打在后台控制台，真实数据看不到；改成本机留最近 20 次，设置页「自检」里显示
+    test('导完记下各步用时，设置页「自检」里显示；只有时间、用时、页数，不带标题、文件名、内容；只留最近 20 次（#51）', async () => {
+      // 先放 25 条旧记录（收藏后导出的），新的在前
+      const base = Date.UTC(2026, 0, 1);
+      await sw.evaluate(base => new Promise((resolve, reject) => {
+        const old = Array.from({ length: 25 }, (_, i) => ({ at: base + (24 - i) * 60_000, how: 'card', pages: 2, total: 900, steps: [{ step: '排版', ms: 5 }] }));
+        const open = indexedDB.open('chatgpt-clipper', 1);
+        open.onsuccess = () => { const tx = open.result.transaction('kv', 'readwrite'); tx.objectStore('kv').put(old, 'pdf-timings'); tx.oncomplete = resolve; tx.onerror = reject; };
+        open.onerror = reject;
+      }), base);
+      await tp.locator('.scroller').evaluate(sc => { sc.scrollTop = sc.scrollHeight; });
+      await new Promise(r => setTimeout(r, 400));
+      const t0 = Date.now(), r = await pullPdf(tp.locator(`${MSG} clipper-ribbon button`).last());
+      const list = await timings(l => l[0]?.how === 'pull');
+      assert.equal(list.length, 20, '只留最近 20 次');
+      const [t] = list;
+      assert.deepEqual(Object.keys(t).sort(), ['at', 'how', 'pages', 'steps', 'total'], JSON.stringify(t));
+      assert.deepEqual(t.steps.map(s => s.step), ['读回答', '排版', '送到后台', '打开打印页', '接上调试', '打印', '存进下载']);
+      assert.ok(t.steps.every(s => Number.isInteger(s.ms) && s.ms >= 0), JSON.stringify(t.steps));
+      assert.equal(t.pages, r.pages, '页数该和 PDF 一致');
+      assert.ok(t.at >= t0 - 1000 && t.at <= Date.now(), `时间该是这次导出的：${t.at}`);
+      assert.ok(t.total >= t.steps.reduce((n, s) => n + s.ms, 0), `全程不该比各步加起来还短：${JSON.stringify(t)}`);
+      assert.equal(list[1].at, base + 24 * 60_000, '挤掉的该是最旧的');
+      const raw = JSON.stringify(list);
+      for (const s of [r.name.replace(/\.pdf$/, ''), '第 6 问', '第 6 条回答', 'claude.ai'])
+        assert.ok(!raw.includes(s), `记录里不该有「${s}」`);
+
+      const opt = await ctx.newPage();
+      try {
+        await opt.goto(`chrome-extension://${new globalThis.URL(sw.url()).host}/options.html`);
+        await opt.locator('#diag').click();
+        await opt.locator('#diagOut', { hasText: /最近导出 PDF/ }).waitFor({ timeout: 15_000 });
+        const out = await opt.locator('#diagOut').innerText();
+        assert.match(out, /^最近导出 PDF（本机只留最近 20 次，新的在前）$/m, out);
+        const first = out.split(/^最近导出 PDF.*$/m)[1].split('\n').filter(Boolean);
+        assert.match(first[0], new RegExp(`^  \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} 只导 PDF · ${r.pages} 页 · 全程 \\d+\\.\\d 秒$`), first[0]);
+        assert.match(first[1], /^    读回答 \d+ms → 排版 \d+ms → 送到后台 \d+ms → 打开打印页 \d+ms → 接上调试 \d+ms → 打印 \d+ms → 存进下载 \d+ms$/, first[1]);
+        assert.equal(out.match(/^  2026-01-01 \d{2}:\d{2} 收藏后导出 · 2 页 · 全程 0\.9 秒$/gm)?.length, 19, out);
+      } finally {
+        await opt.close();
+      }
     });
 
     test('这一条还在生成：不导出，卡片写「这条回答还在生成，等写完再拉」，给「重试」', async () => {
@@ -1861,9 +1916,18 @@ describe('导出 PDF', () => {
     const bad = await exportFrom(card);
     assert.match(bad.row, /^没导出成：第 3 步「打印」超过 1\.5 秒没完成，点「重试」再导一次\s*重试$/, bad.row);
     assert.equal(ctx.pages().length, tabs, '超时了打印用的标签页也该关掉');
+    // 没导成也记下用时，写明停在哪一步（#51）
+    const [t] = await timings(l => l[0]?.failed === '打印');
+    assert.equal(t.how, 'card');
+    assert.equal(t.failed, '打印');
+    assert.equal(t.pages, 0);
+    assert.deepEqual(t.steps.map(s => s.step), ['排版', '送到后台', '打开打印页', '接上调试', '打印']);
+    assert.ok(t.steps.at(-1).ms >= 1400, JSON.stringify(t.steps));
     await sw.evaluate(() => { delete self.__limits?.pdfPrint; });
     await card.locator('.pdf .lk').click();
     await card.locator('.pdf .ok').waitFor({ timeout: 30_000 });
+    const [ok] = await timings(l => !l[0]?.failed);
+    assert.ok(ok.pages > 0 && ok.how === 'card' && ok.steps.at(-1).step === '存进下载', JSON.stringify(ok));
   });
 });
 
