@@ -25,6 +25,8 @@ async function render() {
   pick.classList.toggle('primary', state === 'none' || state === 'denied' || state === 'stuck');
   msg.textContent = MESSAGES[state];
   msg.classList.toggle('warn', state === 'prompt' || state === 'denied' || state === 'stuck');
+  // 工具栏图标跟着变（#55）：设置页打开、选完文件夹、重新授权后，让后台重新判断一次
+  void ask({ type: 'status' }, 10_000);
 }
 
 pick.addEventListener('click', async () => {

@@ -19,6 +19,8 @@ export interface Messages {
   show: { req: { id: number }; res: object };
   /** 打开设置页 */
   options: { req: object; res: object };
+  /** 重新判断能不能写进 Obsidian，更新工具栏图标（#55）：normal 正常（彩色），title 图标上的提示，shown 图标和提示都换上了 */
+  status: { req: object; res: { normal: boolean; title: string; shown: boolean } };
   /** 自检：后台把入库要走的每一步各试一次（vault/diag.ts） */
   diag: { req: object; res: { diag: Diag } };
   /** 取一张跨域图片，返回 data: 地址 */
