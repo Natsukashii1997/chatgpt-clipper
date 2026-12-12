@@ -8,7 +8,7 @@ import { clipHash, jumpToClip } from '@/lib/jump';
 import { beijingTime, folderName, noteName } from '@/lib/naming';
 import { exportPdf, pdfAnswer, type PdfAnswer, type PdfDoc, type PdfRound } from '@/lib/pdf';
 import { describeSingle, describeThread, saveSingle, saveThread, type Told } from '@/lib/persist';
-import { embedResources, fitsCanvas, pngScale, styler, takeSnapshot, toPng, type Missed, type Snapshot } from '@/lib/snapshot';
+import { embedResources, renderPng, styler, takeSnapshot, type Missed, type Snapshot } from '@/lib/snapshot';
 import { readThread } from '@/lib/thread';
 import { mountRibbon, notice, PDF_STEPS, progressCard, STEPS, UI_ATTR, type Pdf, type Place, type RibbonState } from '@/lib/ui';
 
@@ -229,12 +229,18 @@ async function produce(el: HTMLElement, blocks: HTMLElement[] | undefined, title
     card.step(1, 'on');
     await nextFrame();
     try {
-      const lost = [...missedText(await embedResources(snap, fetchImage)), ...shrunkText(snap)];
+      const missed = missedText(await embedResources(snap, fetchImage));
       pdfAns = pdfAnswer(snap);
-      const png = await toPng(snap);
-      // 超长的长图比一张画布还大，剪贴板放不下（Chrome 会直接杀掉页面，L-31）：剪贴板里放照原来缩小到一张画布以内的那张
-      clip.give(fitsCanvas(snap) ? png : await toPng(snap, devicePixelRatio, true));
-      files.push({ name: 'answer.png', url: await blobToDataUrl(png) });
+      const png = await renderPng(snap), lost = [...missed, ...shrunkText(png.scale)];
+      files.push({ name: 'answer.png', url: await blobToDataUrl(png.blob) });
+      // 超长的长图比一张画布还大，剪贴板放不下（Chrome 会直接杀掉页面，L-31）：剪贴板里放照原来缩小到一张画布以内的那张。
+      // 这张没画成只算没复制，不影响存进 Vault 的全尺寸长图（PR #48 审查 CLIP48-P1-01）
+      try {
+        clip.give(png.stitched ? (await renderPng(snap, devicePixelRatio, true)).blob : png.blob);
+      } catch (e) {
+        console.warn('[chatgpt-clipper] 给剪贴板的长图没画成', e);
+        clip.drop();
+      }
       const short = snap.height < pageHeight / 2;
       if (short) { redesign = true; warns.push(`长图只有页面高度的 ${Math.round((snap.height / pageHeight) * 100)}%`); }
       warns.push(...lost);
@@ -354,8 +360,8 @@ async function captureThread() {
 
 /** 整段收藏里的一条回答：长图和正文，做法同单条收藏 */
 async function readAnswer(el: HTMLElement): Promise<ThreadAnswer> {
-  const id = await answerFingerprint(el), { snap, body, lost } = await snapAnswer(el);
-  return { id, png: await blobToDataUrl(await toPng(snap)), height: snap.height, body, pdf: pdfAnswer(snap), lost };
+  const id = await answerFingerprint(el), { snap, body, lost } = await snapAnswer(el), png = await renderPng(snap);
+  return { id, png: await blobToDataUrl(png.blob), height: snap.height, body, pdf: pdfAnswer(snap), lost: [...lost, ...shrunkText(png.scale)] };
 }
 
 /** 一条回答的快照（图片、字体已嵌进）和正文。快照和正文紧接着做（中间不等待），后面导出图片时回答的节点可能已被页面换掉 */
@@ -369,7 +375,7 @@ async function snapAnswer(el: HTMLElement): Promise<{ snap: Snapshot; body: stri
   }
   const snap = takeSnapshot(el, { exclude: `[${UI_ATTR}]`, drop: NOISE, codeLines: new Map([...code].map(([e, c]) => [e, c.lines])) });
   const body = answerToMarkdown(el, { exclude: `[${UI_ATTR}]`, code });
-  return { snap, body, lost: [...missedText(await embedResources(snap, fetchImage)), ...shrunkText(snap)] };
+  return { snap, body, lost: missedText(await embedResources(snap, fetchImage)) };
 }
 
 /** 只导出 PDF（FR-16）：丝带拉过 PULL_PDF 松手，把被拉的这一条回答和它的提问排成 PDF 存进「下载」。
@@ -451,10 +457,9 @@ function missedText(m: Missed): string[] {
   return [m.images ? `长图里有 ${m.images} 张图没取到` : '', m.fonts ? `长图里有 ${m.fonts} 个字体没嵌进（换成了系统字体）` : ''].filter(Boolean);
 }
 
-/** 长图太长、比页面上 1 倍显示还小时写给用户看的话（#46：1 亿像素以内照屏幕清晰度画，超过才缩小） */
-function shrunkText(snap: Snapshot): string[] {
-  const s = pngScale(snap);
-  return s < 1 ? [`长图太长，缩小到页面大小的 ${Math.floor(s * 100)}%`] : [];
+/** 长图太长、比页面上 1 倍显示还小时写给用户看的话（#46：1 亿像素、44MB 以内照屏幕清晰度画，超过才缩小）。scale 是 renderPng 实际用的像素比 */
+function shrunkText(scale: number): string[] {
+  return scale < 1 ? [`长图太长，缩小到页面大小的 ${Math.floor(scale * 100)}%`] : [];
 }
 
 /** 跨域图片交给后台取（内容脚本受页面 CORS 限制） */

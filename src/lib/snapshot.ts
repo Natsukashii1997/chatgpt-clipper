@@ -221,43 +221,48 @@ async function toDataUrl(url: string): Promise<string> {
 }
 
 /** 长图按多大的像素比画：跟屏幕一致；总像素超过 MAX_PIXELS 才缩小（宽高同比）。小于 1 就是比页面上 1 倍显示还小，调用方标黄 */
-export function pngScale(snap: Pick<Snapshot, 'width' | 'height'>, dpr = devicePixelRatio): number {
+function pngScale(snap: Pick<Snapshot, 'width' | 'height'>, dpr = devicePixelRatio): number {
   return Math.min(dpr, Math.sqrt(MAX_PIXELS / Math.max(1, snap.width * snap.height)));
 }
 
-/** 按 pngScale 画出来放不放得进一张画布（单边 32767px）。放不进的长图分段画再拼，比原来大，不能放进剪贴板（L-31） */
-export function fitsCanvas(snap: Pick<Snapshot, 'width' | 'height'>, dpr = devicePixelRatio): boolean {
-  const s = pngScale(snap, dpr);
-  return Math.round(snap.width * s) <= MAX_CANVAS_SIDE && Math.round(snap.height * s) <= MAX_CANVAS_SIDE;
-}
+/** 画好的长图：scale 实际用的像素比（小于 1 就是比页面上 1 倍显示还小，调用方标黄）；
+ *  stitched 分段拼成的（比一张画布大，不能放进剪贴板，L-31） */
+export interface Png { blob: Blob; scale: number; stitched: boolean }
 
 /** 栅格化成 PNG；像素比见 pngScale。放得进一张画布的整张画（和原来一样）；
  *  超过画布单边上限的分成一段段画，再拼成一张 PNG（#46：原来整张按比例缩到 32767px 以内，超长回答的字被压小）。
+ *  文件超过 MAX_BYTES 的按比例再缩，最多试三次（PNG 大小看内容，像素数管不住，PR #48 审查 CLIP48-P2-03）。
  *  oneCanvas：照原来的做法缩到一张画布以内（给剪贴板用：Chrome 往剪贴板写太大的图会直接杀掉页面，L-31） */
-export async function toPng(snap: Snapshot, dpr = devicePixelRatio, oneCanvas = false): Promise<Blob> {
+export async function renderPng(snap: Snapshot, dpr = devicePixelRatio, oneCanvas = false): Promise<Png> {
   const { width: w, height: h } = snap;
-  const scale = Math.min(pngScale(snap, dpr), oneCanvas ? MAX_CANVAS_SIDE / Math.max(w, h) : Infinity);
-  const W = Math.round(w * scale), H = Math.round(h * scale);
+  let scale = Math.min(pngScale(snap, dpr), oneCanvas ? MAX_CANVAS_SIDE / Math.max(w, h) : Infinity);
   const svg = `<svg xmlns="${SVGNS}" width="${w}" height="${h}"><foreignObject x="0" y="0" width="100%" height="100%">`
     + `${new XMLSerializer().serializeToString(snap.root)}</foreignObject></svg>`;
   const img = new Image();
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   await img.decode();
-  if (W <= MAX_CANVAS_SIDE && H <= MAX_CANVAS_SIDE) {
-    const canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
-    canvas.getContext('2d')!.drawImage(img, 0, 0, W, H);
-    return canvasPng(canvas);
+  for (let tries = 1; ; tries++) {
+    const W = Math.round(w * scale), H = Math.round(h * scale), stitched = W > MAX_CANVAS_SIDE || H > MAX_CANVAS_SIDE;
+    let blob: Blob;
+    if (stitched) blob = await stitchedPng(img, W, H);
+    else {
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      canvas.getContext('2d')!.drawImage(img, 0, 0, W, H);
+      blob = await canvasPng(canvas);
+    }
+    if (blob.size <= MAX_BYTES || tries >= 3) return { blob, scale, stitched };
+    scale *= Math.sqrt(MAX_BYTES / blob.size) * 0.95;
   }
-  return stitchedPng(img, W, H);
 }
 
-// 一张长图最多多少像素。Vault 里的长图实测约 0.24 字节/像素（2026-12-12，57 张），1 亿像素约 24MB：
-// 写 Vault 时长图和笔记在一条消息里送后台，换成 data: 地址后要远小于 Chrome 单条消息上限 64MB
+// 一张长图最多多少像素。Vault 里的长图实测约 0.24 字节/像素（2026-12-12，57 张），1 亿像素约 24MB
 const MAX_PIXELS = 100_000_000;
-// 分段画时每段多少行像素（1536 宽一段约 50MB 内存）
-const BAND = 8192;
+// 一张长图最多多大：写 Vault 时长图换成 data: 地址（大三分之一）和笔记放在一条消息里送后台，Chrome 单条消息上限 64MB，44MB 换算后约 59MB
+const MAX_BYTES = 44_000_000;
+// 分段画时每段最多多少像素（1536 宽约 8192 行，画布约 50MB）；宽的回答每段行数少一些
+const BAND_PIXELS = 1536 * 8192;
 
 const canvasPng = (c: HTMLCanvasElement): Promise<Blob> =>
   new Promise((resolve, reject) => c.toBlob(b => (b ? resolve(b) : reject(new Error(`画布导出 PNG 失败（${c.width}×${c.height}）`))), 'image/png'));
@@ -268,22 +273,28 @@ const canvasPng = (c: HTMLCanvasElement): Promise<Blob> =>
 async function stitchedPng(img: HTMLImageElement, W: number, H: number): Promise<Blob> {
   const z = new CompressionStream('deflate'), writer = z.writable.getWriter();
   const compressed = new Response(z.readable).blob();
+  // 中途出错时写入端被 abort，这个 promise 跟着失败：先挂上处理，免得报「未处理的拒绝」；正常时下面照常 await 拿结果（CLIP48-P2-01）
+  compressed.catch(() => undefined);
+  const step = Math.max(256, Math.floor(BAND_PIXELS / W));
   let color = -1;
   try {
-    for (let y = 0; y < H; y += BAND) {
-      const rows = Math.min(BAND, H - y), band = document.createElement('canvas');
+    for (let y = 0; y < H; y += step) {
+      const rows = Math.min(step, H - y), band = document.createElement('canvas');
       band.width = W;
       band.height = rows;
       const ctx = band.getContext('2d')!;
       ctx.drawImage(img, 0, -y, W, H);
-      const png = parsePng(new Uint8Array(await (await canvasPng(band)).arrayBuffer()));
+      const px = ctx.getImageData(0, 0, W, 1).data, encoded = await (await canvasPng(band)).arrayBuffer();
+      // 画布用完先放掉，再解压这一段：两份大内存不同时占着（CLIP48-P2-02）
+      band.width = band.height = 0;
+      const png = parsePng(new Uint8Array(encoded));
       if (color < 0) color = png.color;
       if (png.depth !== 8 || png.interlace || png.color !== color || !(png.color === 2 || png.color === 6) || png.width !== W || png.height !== rows)
         throw new Error(`分段长图的格式不认识（${png.width}×${png.height}，色彩 ${png.color}，位深 ${png.depth}）`);
       const bpp = png.color === 6 ? 4 : 3, stride = 1 + W * bpp;
       const raw = new Uint8Array(await new Response(new Blob(png.idat).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
       if (raw.length !== stride * rows) throw new Error('分段长图解压后的长度不对');
-      const px = ctx.getImageData(0, 0, W, 1).data, first = new Uint8Array(stride);
+      const first = new Uint8Array(stride);
       for (let x = 0; x < W; x++) first.set(px.subarray(x * 4, x * 4 + bpp), 1 + x * bpp);
       await writer.write(first);
       await writer.write(raw.subarray(stride));
