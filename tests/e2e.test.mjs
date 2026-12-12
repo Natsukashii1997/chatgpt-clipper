@@ -652,6 +652,19 @@ test('超长回答（#46）：长图不再整张压到 32767px 以内，照原�
       await breakClipPng(false);
     }
 
+    // 很窄的超长回答（PR #48 审查 CLIP48-P2-04）：每段行数按宽度算，窄到 384px 以下时一段不能超过画布单边上限
+    await page.locator(ANSWER).evaluate(a => { a.style.width = '300px'; });
+    try {
+      card = await collectCard(page, `${ANSWER} clipper-ribbon button`);
+      text = await card.innerText();
+      assert.match(text, /^已(收藏|更新)\n/, text);
+      png = await scan();
+      assert.equal(png.W, 300, '窄回答的长图宽度 = 回答宽度');
+      assert.ok(png.H > 40_000 && png.runs.blue.length === 1, `${png.W}×${png.H} ${JSON.stringify(png.runs)}`);
+    } finally {
+      await page.locator(ANSWER).evaluate(a => { a.style.width = ''; });
+    }
+
     // 1 亿像素放不下：按比例缩小，标黄写明比例
     await grow(140_000);
     card = await collectCard(page, `${ANSWER} clipper-ribbon button`);
