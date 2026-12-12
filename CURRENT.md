@@ -1,6 +1,6 @@
 # 当前状态
 
-当前阶段目标：导出 PDF 两项小改进（#51）：只导 PDF 时少复制一遍快照；本机记下每次导出各步用时、在设置页「自检」里显示。PR #52 已合并（`e130a72`），已登记 DECIDED.md；常浩 11:4x 刷新插件后 Claude 在真实 Chrome 里代验通过（S0、S9），常浩点「自检」截图看到这次各步用时。等常浩回「验收」。
+当前阶段目标：导出 PDF 两项小改进（#51）：只导 PDF 时少复制一遍快照；本机记下每次导出各步用时、在设置页「自检」里显示。PR #52 已合并（`e130a72`）；真实 Chrome 代验通过（S0、S9、自检里看到各步用时），常浩看过证据后回「验收」，已登记 DECIDED.md。本阶段已收尾，没有待办。
 
 更新：2026-12-12。上一阶段（超长长图分段拼接、快照读样式提速，#46 / PR #48）已验收收尾。
 
@@ -28,7 +28,7 @@
 
 
 
-## 导出 PDF：只导 PDF 少复制一遍快照；本机记下各步用时（2026-12-12，Claude，上一个会话按常浩说的「PDF 有能优化的地方可以继续推进」派单；常浩看过改动确认回「都按推荐」，PR #52 已合并 `e130a72`，已登记 DECIDED.md；真实 Chrome 代验通过，等常浩回「验收」）
+## 导出 PDF：只导 PDF 少复制一遍快照；本机记下各步用时（2026-12-12，Claude，上一个会话按常浩说的「PDF 有能优化的地方可以继续推进」派单；常浩看过改动确认回「都按推荐」，PR #52 已合并 `e130a72`，已登记 DECIDED.md；真实 Chrome 代验通过，常浩回「验收」，已登记 DECIDED.md）
 
 - 时间：开工 `2026-12-12 10:31`（建分支时 `date` 记录）。★ 来由：#48 交接遗留⑤的两条建议。真实 Chrome 里只导 PDF 一条 36275px 的回答全程 13.2 秒，后台打印各步各占多少只打在后台控制台，看不到。
 - 改了哪些文件：`src/lib/pdf.ts`（`pdfAnswer` 加 `inPlace`：只导 PDF 直接改原快照；`exportPdf` 记排版、送到后台用时，随 `pdf` 消息带给后台）；`src/entrypoints/content.ts`（只导 PDF 用 `inPlace`，记读回答、排版用时）；`src/entrypoints/background.ts`（`printPdf` 四步用时记进记录，导完不论成败写进本机）；`src/lib/messages.ts`（`PdfTiming` 等类型，留 20 次）；`src/lib/vault/store.ts`、`src/lib/vault/diag.ts`（键 `pdf-timings`，读写函数，读和写在同一事务）；`src/entrypoints/options/main.ts`（「自检」结果最后列「最近导出 PDF」）；`tests/e2e.test.mjs`（新增两条，「某一步一直不完成」补查用时记录）；`docs/PRD.md` FR-15；`docs/acceptance/真实Chrome冒烟清单.md` S9；本文件。
