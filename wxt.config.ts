@@ -1,4 +1,7 @@
+import { execSync } from 'node:child_process';
 import { defineConfig } from 'wxt';
+import pkg from './package.json' with { type: 'json' };
+import { buildVersion } from './src/lib/build-version.ts';
 
 // 权限按最小原则：downloads（写不进 Vault 时退回下载、导出 PDF 存进「下载」）；两个 OpenAI 图片域名（后台取回答里的图片画进长图，
 // 页面不给 CORS 头，用户 2026-11-02 同意）。页面访问只来自内容脚本的 matches（https://chatgpt.com/*、https://claude.ai/*，后者用户 2026-11-03 同意），
@@ -9,13 +12,25 @@ import { defineConfig } from 'wxt';
 // 没有它 tabs.query 按网址查不到标签页、executeScript 被拒（2026-11-19 探针）。站点范围和内容脚本相同；
 // 后台不向这两个站发请求。
 // 各入口分开打包，时间只取一次，内容脚本、后台、设置页才是同一个值
-const BUILD = JSON.stringify(new Date().toISOString());
+const BUILT = new Date();
+const BUILD = JSON.stringify(BUILT.toISOString());
+
+// 扩展页的版本跟着构建走（#53）：末位是当前提交的提交数，显示名带打包时间；取不到提交数时用 package.json 的版本
+function commitCount(): number | null {
+  try { return Number(execSync('git rev-list --count HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()); }
+  catch { return null; }
+}
+const { version, version_name } = buildVersion(pkg.version, commitCount(), BUILT);
 
 export default defineConfig({
   srcDir: 'src',
+  // 发给别人的 zip 名也用这个版本，不再一直是 package.json 的 0.1.0
+  zip: { artifactTemplate: `{{name}}-${version}-{{browser}}.zip` },
   // 打包时间写进代码：设置页和自检显示它，用来确认浏览器里跑的是不是刚打的这一版（L-26）
   vite: () => ({ define: { __BUILD__: BUILD } }),
   manifest: {
+    version,
+    version_name,
     name: 'AI 回答收藏器',
     description: '把 ChatGPT 或 Claude 的某条回答存成长图和 Markdown 笔记，写进 Obsidian。全部本地处理，不上传。',
     permissions: ['downloads', 'debugger', 'scripting'],
