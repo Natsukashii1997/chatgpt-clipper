@@ -1929,6 +1929,28 @@ describe('导出 PDF', () => {
     const [ok] = await timings(l => !l[0]?.failed);
     assert.ok(ok.pages > 0 && ok.how === 'card' && ok.steps.at(-1).step === '存进下载', JSON.stringify(ok));
   });
+
+  // PR #52 审查 CLIP51-P2-02：开打印用的标签页也算第 1 步，一直开不出来同样到时停下、记下停在第 1 步
+  test('打印用的标签页一直开不出来：到时停下，写「第 1 步「打开打印页」」，用时记录停在这一步（#51）', async () => {
+    await page.bringToFront();
+    const card = await collectCard(page, `${ANSWER} clipper-ribbon button`);
+    await sw.evaluate(() => {
+      (self.__limits ??= {}).pdfOpen = 1500;
+      const create = chrome.tabs.create.bind(chrome.tabs);
+      chrome.tabs.create = (...args) => { chrome.tabs.create = create; return new Promise(() => {}); };
+    });
+    try {
+      const bad = await exportFrom(card);
+      assert.match(bad.row, /^没导出成：第 1 步「打开打印页」超过 1\.5 秒没完成，点「重试」再导一次\s*重试$/, bad.row);
+      const [t] = await timings(l => l[0]?.failed === '打开打印页');
+      assert.deepEqual(t.steps.map(s => s.step), ['排版', '送到后台', '打开打印页']);
+      assert.ok(t.steps.at(-1).ms >= 1400, JSON.stringify(t.steps));
+    } finally {
+      await sw.evaluate(() => { delete self.__limits?.pdfOpen; });
+    }
+    await card.locator('.pdf .lk').click();
+    await card.locator('.pdf .ok').waitFor({ timeout: 30_000 });
+  });
 });
 
 // 后台服务进程：插件重新加载过就有新旧两个，取最新的

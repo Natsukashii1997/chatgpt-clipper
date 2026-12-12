@@ -160,14 +160,15 @@ const PRINT_WIDTH = 703;
 async function printPdf(html: string, name: string, width: number, start?: PdfStart): Promise<{ ids: number[]; pages: number }> {
   const rec: Rec = { steps: [...(start?.steps ?? [])] };
   let attached = false, pages = 0, done = false, tabId: number | undefined;
+  // 开标签页也算第 1 步，一起计时、限时（PR #52 审查 CLIP51-P2-02）；到时还没开出来的，开出来后再关掉
+  const created = browser.tabs.create({ url: browser.runtime.getURL('/print.html'), active: false });
   try {
-    const tab = await browser.tabs.create({ url: browser.runtime.getURL('/print.html'), active: false });
-    tabId = tab.id!;
-    const target = { tabId };
     await step(rec, 1, '打开打印页', limit('pdfOpen'), (async () => {
+      tabId = (await created).id!;
       for (let i = 0; i < html.length || i === 0; i += PART_CHARS)
-        await toPrintPage(tabId!, { type: 'print-part', text: html.slice(i, i + PART_CHARS), last: i + PART_CHARS >= html.length });
+        await toPrintPage(tabId, { type: 'print-part', text: html.slice(i, i + PART_CHARS), last: i + PART_CHARS >= html.length });
     })());
+    const target = { tabId: tabId! };
     await step(rec, 2, '接上调试', limit('pdfAttach'), browser.debugger.attach(target, '1.3'));
     attached = true;
     const { data } = (await step(rec, 3, '打印', limit('pdfPrint'), browser.debugger.sendCommand(target, 'Page.printToPDF',
@@ -180,9 +181,10 @@ async function printPdf(html: string, name: string, width: number, start?: PdfSt
   } finally {
     if (attached) await browser.debugger.detach({ tabId }).catch(() => undefined);
     if (tabId !== undefined) await browser.tabs.remove(tabId).catch(() => undefined);
+    else void created.then(t => browser.tabs.remove(t.id!)).catch(() => undefined);
     // 只记用时、页数和成败，不记标题、内容、文件名；记不下不影响这次导出
     if (start) void savePdfTiming({ at: start.t0, how: start.how, pages, total: Date.now() - start.t0, steps: rec.steps,
-      ...(done ? {} : { failed: rec.failed ?? '打开打印页' }) })
+      ...(done ? {} : { failed: rec.failed ?? rec.steps.at(-1)?.step ?? '打开打印页' }) })
       .catch((e: Error) => console.warn('[chatgpt-clipper] 导出 PDF 的用时没记下', e.message));
   }
 }

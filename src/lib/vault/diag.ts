@@ -41,10 +41,15 @@ export const loadPageDiag = () => idb<{ at: number; steps: DiagStep[] } | undefi
 /** 本机留最近几次导出 PDF 的用时 */
 export const PDF_TIMINGS_KEEP = 20;
 
-/** 记下一次导出 PDF 的各步用时（后台导完调）：插到最前，只留最近 PDF_TIMINGS_KEEP 次。读和写在同一个事务里，两次导出挨着也不会丢 */
+/** 把一次导出放进记录：按开始时间新的在前，只留最近 PDF_TIMINGS_KEEP 次。
+ *  按开始时间排，不按导完的先后：两张卡片同时导，先开始的后导完也排在后面（PR #52 审查 CLIP51-P2-03） */
+export const mergePdfTiming = (list: PdfTiming[], t: PdfTiming): PdfTiming[] =>
+  [t, ...list].sort((a, b) => b.at - a.at).slice(0, PDF_TIMINGS_KEEP);
+
+/** 记下一次导出 PDF 的各步用时（后台导完调）。读和写在同一个事务里，两次导出挨着也不会丢 */
 export const savePdfTiming = (t: PdfTiming) => idb('readwrite', s => {
   const req = s.get(PDF_TIMINGS);
-  req.onsuccess = () => { s.put([t, ...((req.result as PdfTiming[] | undefined) ?? [])].slice(0, PDF_TIMINGS_KEEP), PDF_TIMINGS); };
+  req.onsuccess = () => { s.put(mergePdfTiming((req.result as PdfTiming[] | undefined) ?? [], t), PDF_TIMINGS); };
   return req;
 });
 export const loadPdfTimings = async () => (await idb<PdfTiming[] | undefined>('readonly', s => s.get(PDF_TIMINGS))) ?? [];
