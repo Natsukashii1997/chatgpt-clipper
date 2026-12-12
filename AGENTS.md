@@ -30,8 +30,8 @@ Chrome 桌面版 MV3 插件，常浩自用：在 ChatGPT 或 Claude 网页上一
 
 ```sh
 node --test tests/*.test.mjs     # 交接格式 + 通用规则（含自测）；导出 PDF 的用例要本机有 poppler（brew install poppler）
-node scripts/check-rules.mjs     # 只跑通用规则检查
-git config core.hooksPath scripts/hooks   # 装提交、推送前的必经检查（每个克隆、每台电脑各一次；不用 --no-verify 绕过）
+node ~/Documents/ChatGPT/个人/work/agent-kit/git-hooks/check-rules.mjs   # 只跑通用规则检查
+git config core.hooksPath scripts/hooks   # 装提交、推送前的必经检查（每个克隆、每台电脑各一次；不用 --no-verify 绕过）；钩子只转发到 agent-kit 共用实现，本机先在 agent-kit 跑 node tools/install.mjs --apply，本仓库设置在 scripts/hooks.json
 ```
 
 ## Agent skills
@@ -55,7 +55,7 @@ single-context：根目录 `GLOSSARY.md` 与 `docs/adr/`，用到时再建。见
 ## 规则
 
 - 验证用的备份、日志等证据放 `~/Library/Application Support/chatgpt-clipper/evidence/`，不放 `/tmp`（全局坑 G-01）；私人数据与完整日志不进仓库。
-- 新增依赖先改 `scripts/check-rules.mjs` 的 `ALLOWED_DEPS`，并在交接里说明理由（`check-rules` 会查）。
+- 新增依赖先改 `scripts/hooks.json` 的 `checkRules.allowedDeps`，并在交接里说明理由（`check-rules` 会查）。
 - 隐私：只处理用户点选的那条回答，全部本地处理，不上传、不加遥测；不保存 cookie、token、localStorage；私人对话内容和截图不进仓库。
 - 定位 ChatGPT 页面元素只用稳定的数据属性（如 `data-chatgpt-search-unit-key`），不依赖带哈希后缀的类名；选择器集中在一个适配模块里。
 - 笔记和页面上的时间经统一的格式化函数按北京时间显示，不直接截取 ISO 字符串（全局坑 G-02，`check-rules` 会查）。
