@@ -1,5 +1,6 @@
 // 自检：入库要走的每一步各试一次（设置页「自检」按钮、页面上的 clipper-diag 事件）。
-import { PDF_TIMINGS_KEEP, type DiagStep, type PdfTiming } from '../messages.ts';
+// 只取类型：messages.ts 里有打包时才写入的常量，测试直接加载这里时求不出值
+import type { DiagStep, PdfTiming } from '../messages.ts';
 import { Stuck, within } from '../timeout.ts';
 import { loadDir, PROBE } from './dir.ts';
 import { hasFolder } from './fs.ts';
@@ -36,6 +37,9 @@ export async function diagnose(): Promise<DiagStep[]> {
 /** 设置页的自检结果留一份，后台自检时一并带出（排查时不用截图设置页） */
 export const savePageDiag = (steps: DiagStep[]) => idb('readwrite', s => s.put({ at: Date.now(), steps }, PAGE_DIAG));
 export const loadPageDiag = () => idb<{ at: number; steps: DiagStep[] } | undefined>('readonly', s => s.get(PAGE_DIAG));
+
+/** 本机留最近几次导出 PDF 的用时 */
+export const PDF_TIMINGS_KEEP = 20;
 
 /** 记下一次导出 PDF 的各步用时（后台导完调）：插到最前，只留最近 PDF_TIMINGS_KEEP 次。读和写在同一个事务里，两次导出挨着也不会丢 */
 export const savePdfTiming = (t: PdfTiming) => idb('readwrite', s => {

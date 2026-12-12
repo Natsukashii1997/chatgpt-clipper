@@ -1,9 +1,9 @@
 // 设置页：选一次 Vault 里的目标文件夹，句柄存 IndexedDB；授权失效时在这里重新授权（后台不能弹授权窗口）。
 // 浏览器不给完整路径，只能显示文件夹名。
 import { ask } from '@/lib/ask';
-import { BUILD, PDF_TIMINGS_KEEP, type PdfTiming } from '@/lib/messages';
+import { BUILD, type PdfTiming } from '@/lib/messages';
 import { beijingTime } from '@/lib/naming';
-import { diagnose, findDir, loadDir, loadPdfTimings, loadWhere, saveDir, savePageDiag, saveWhere, type DiagStep, type DirState } from '@/lib/vault';
+import { diagnose, findDir, loadDir, loadPdfTimings, loadWhere, PDF_TIMINGS_KEEP, saveDir, savePageDiag, saveWhere, type DiagStep, type DirState } from '@/lib/vault';
 
 const $ = (id: string) => document.getElementById(id)!;
 const cur = $('cur'), pick = $('pick') as HTMLButtonElement, reauth = $('reauth') as HTMLButtonElement, msg = $('msg');

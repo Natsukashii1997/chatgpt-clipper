@@ -1,8 +1,8 @@
 # 当前状态
 
-当前阶段目标：超长回答的长图不再被压小、收藏和导出时少卡顿（#46）。PR #48 已合并（`cc50d5f`），主目录 2026-12-12 10:05 重新构建；常浩 10:17 刷新插件后 Claude 在真实 Chrome 里代验通过（S0、S1、S9），常浩看过证据后回「验收」，已登记 DECIDED.md。本阶段已收尾，没有待办。
+当前阶段目标：导出 PDF 两项小改进（#51）：只导 PDF 时少复制一遍快照；本机记下每次导出各步用时、在设置页「自检」里显示。已提交、PR 待审查和合并；「自检」里加显示这一块碰到已定内容，已发改动确认，等常浩回复；合并后要常浩刷新插件，导一次 PDF 看自检。
 
-更新：2026-12-12。上一轮（拉丝带松手后一定弹回，PR #42）合并后待刷新插件代验，和这一轮一起验。
+更新：2026-12-12。上一阶段（超长长图分段拼接、快照读样式提速，#46 / PR #48）已验收收尾。
 
 ### 主线：只导出 PDF｜完成 9/9（已收尾）
 
@@ -27,6 +27,17 @@
 - ✅ 清理旧 worktree（常浩 2026-11-21 经飞书回「全部给推荐」）：删了 claude-8-image-answer、claude-e-smoke、codex-audit-fix-1112、Sandbox 下的 hooks05 四个本机目录和本地分支，远端没动；`chatgpt-clipper-l07` 是别的会话的，没动
 
 
+
+## 导出 PDF：只导 PDF 少复制一遍快照；本机记下各步用时（2026-12-12，Claude，上一个会话按常浩说的「PDF 有能优化的地方可以继续推进」派单；已提交、PR 待合并，未发布）
+
+- 时间：开工 `2026-12-12 10:31`（建分支时 `date` 记录）。★ 来由：#48 交接遗留⑤的两条建议。真实 Chrome 里只导 PDF 一条 36275px 的回答全程 13.2 秒，后台打印各步各占多少只打在后台控制台，看不到。
+- 改了哪些文件：`src/lib/pdf.ts`（`pdfAnswer` 加 `inPlace`：只导 PDF 直接改原快照；`exportPdf` 记排版、送到后台用时，随 `pdf` 消息带给后台）；`src/entrypoints/content.ts`（只导 PDF 用 `inPlace`，记读回答、排版用时）；`src/entrypoints/background.ts`（`printPdf` 四步用时记进记录，导完不论成败写进本机）；`src/lib/messages.ts`（`PdfTiming` 等类型，留 20 次）；`src/lib/vault/store.ts`、`src/lib/vault/diag.ts`（键 `pdf-timings`，读写函数，读和写在同一事务）；`src/entrypoints/options/main.ts`（「自检」结果最后列「最近导出 PDF」）；`tests/e2e.test.mjs`（新增两条，「某一步一直不完成」补查用时记录）；`docs/PRD.md` FR-15；`docs/acceptance/真实Chrome冒烟清单.md` S9；本文件。
+- 测试：`npm run build && node --test tests/*.test.mjs` 原样结果 `ℹ tests 119` / `ℹ pass 119` / `ℹ fail 0`（`full.txt`，开始时 1 分钟负载 2.91；原 117 条 + 新 2 条）；`npx tsc --noEmit` 无报错。第一次全量 `ℹ fail 2`：`vault.test.mjs`、`vault-save.test.mjs` 加载即报 `__BUILD__ is not defined`，是我让 `vault/diag.ts` 从 `messages.ts` 取了常量（原来只取类型），常量挪进 `diag.ts` 后通过。反向验证：「不再复制快照」那条在旧代码下红（`1 !== 0`，`red-old-code.txt`）；「记下各步用时」那条在第 1 项提交的代码上红（`red-timings-old-code.txt`）。证据目录 `~/Library/Application Support/chatgpt-clipper/evidence/2026-12-12-issue-51/`。
+- 验证：只在替身上（无头 Chromium + 测试页）。① 新旧两版构建各导同两条回答（ChatGPT 测试页、Claude 长对话测试页）：页数相同（12、1），文字只差导出时间一行，ChatGPT 那份 12 页里第 2–12 页逐像素相同、第 1 页差在时间（`old-vs-new/`）。② 设置页实际导两次后点「自检」截图 `options-diag-new.png`：只导 PDF 全程 1.4 秒，读回答 567ms、排版 12ms、送到后台 14ms、打开打印页 258ms、接上调试 0ms、打印 384ms、存进下载 35ms。未在真实 Chrome 验证。
+- 截图：证据目录 `options-diag-new.png`（设置页「自检」结果，1440×900、像素比 2）。
+- 发布与回读：未发布（PR 待合并；合并后主目录 `npm run build`，常浩刷新插件）。
+- 与授权不一致之处、遗留问题、范围外发现：① 「自检」里加「最近导出 PDF」一块碰到已定内容（DECIDED 2026-11-20 那行），已发改动确认，常浩没回复前不合并。② 整段收藏的 `readAnswer()` 也是画完长图才排 PDF、之后不再用快照，同样可以不复制；任务只点名只导 PDF，没动。③ 步骤那一行在设置页 560px 宽的框里会折行。④ 第一次单跑新用例时没匹配到用例名（插入用例失败了），跑了 10 分钟没结束被我停掉，原因没查。⑤ 收藏后点「导出 PDF」那条路的「排版」只算拼整页，排回答那步在收藏时就做了，所以常是 0ms。
+- 本轮新坑：无。
 
 ## 超长长图分段拼接、快照读样式提速（2026-12-12，Claude，常浩要求评估后回「按推荐做 A 和 B」；常浩回「合并」，PR #48 已合并 `cc50d5f`，真实 Chrome 代验通过，常浩回「验收」，已登记 DECIDED.md）
 

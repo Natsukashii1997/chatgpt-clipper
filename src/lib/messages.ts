@@ -45,7 +45,7 @@ export type Reply<K extends Kind = Kind> = Ok<K> | Failure;
 /** 自检结果：build 是这份代码的打包时间（看浏览器里跑的是不是最新版），steps 是每一步通不通、用时（毫秒）；page 是设置页上一次自检的结果 */
 export interface DiagStep { step: string; ms: number; out: string }
 export interface Diag { build: string; steps: DiagStep[]; page?: { at: number; steps: DiagStep[] } }
-/** 导出 PDF 一次各步的用时（#51）：本机留最近 PDF_TIMINGS_KEEP 次，设置页「自检」里显示。
+/** 导出 PDF 一次各步的用时（#51）：本机留最近 PDF_TIMINGS_KEEP 次（vault/diag.ts），设置页「自检」里显示。
  *  只有时间、用时、页数和成败，不带标题、内容、文件名（AGENTS.md 隐私规则）。
  *  how：pull 拉丝带只导 PDF，card 收藏后点卡片上的「导出 PDF」；total 从松手或点按钮到存进下载（毫秒）；failed 没导成时停在哪一步 */
 export interface TimedStep { step: string; ms: number }
@@ -53,7 +53,6 @@ export type PdfHow = 'pull' | 'card';
 export interface PdfTiming { at: number; how: PdfHow; pages: number; total: number; steps: TimedStep[]; failed?: string }
 /** 内容脚本交给后台的那一半：t0 开始的时刻（Date.now()），steps 读回答、排版、送到后台各用了多久 */
 export interface PdfStart { how: PdfHow; t0: number; steps: TimedStep[] }
-export const PDF_TIMINGS_KEEP = 20;
 
 /** 打包时间（ISO），wxt.config.ts 在打包时写入 */
 declare const __BUILD__: string;
