@@ -1,7 +1,7 @@
 import { execSync } from 'node:child_process';
 import { defineConfig } from 'wxt';
 import pkg from './package.json' with { type: 'json' };
-import { buildVersion } from './src/lib/build-version.ts';
+import { buildVersion, gitCommitCount } from './src/lib/build-version.ts';
 
 // 权限按最小原则：downloads（写不进 Vault 时退回下载、导出 PDF 存进「下载」）；两个 OpenAI 图片域名（后台取回答里的图片画进长图，
 // 页面不给 CORS 头，用户 2026-11-02 同意）。页面访问只来自内容脚本的 matches（https://chatgpt.com/*、https://claude.ai/*，后者用户 2026-11-03 同意），
@@ -15,12 +15,9 @@ import { buildVersion } from './src/lib/build-version.ts';
 const BUILT = new Date();
 const BUILD = JSON.stringify(BUILT.toISOString());
 
-// 扩展页的版本跟着构建走（#53）：末位是当前提交的提交数，显示名带打包时间；取不到提交数时用 package.json 的版本
-function commitCount(): number | null {
-  try { return Number(execSync('git rev-list --count HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()); }
-  catch { return null; }
-}
-const { version, version_name } = buildVersion(pkg.version, commitCount(), BUILT);
+// 扩展页的版本跟着构建走（#53）：末位是当前提交的提交数，显示名带打包时间；取不到提交数（含浅克隆）时用 package.json 的版本
+const commits = gitCommitCount(cmd => execSync(cmd, { stdio: ['ignore', 'pipe', 'ignore'] }).toString());
+const { version, version_name } = buildVersion(pkg.version, commits, BUILT);
 
 export default defineConfig({
   srcDir: 'src',
