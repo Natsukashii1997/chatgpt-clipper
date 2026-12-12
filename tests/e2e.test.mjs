@@ -283,6 +283,11 @@ test('工具栏图标（#55）：写得进 Obsidian 时彩色、提示「正常�
     assert.equal(st.normal, false, st.title);
     assert.match(st.title, /\n有问题：浏览器查不出 Obsidian 文件夹的写入授权（文件夹读得通）。收藏会先试着写进 Obsidian，写不进就下载到电脑，点这个图标打开设置页处理$/);
     assert.equal(await lastIcon(), 'gray');
+    // 查授权恢复：再判断一次就变回彩色，不因为卡过一次就一直灰（审查 CLIP55-P2-05）
+    await sw.evaluate(() => { FileSystemHandle.prototype.queryPermission = self.__qp; });
+    const back = await status();
+    assert.equal(back.normal, true, back.title);
+    assert.equal(await lastIcon(), 'color');
   } finally {
     await sw.evaluate(() => {
       if (self.__qp) FileSystemHandle.prototype.queryPermission = self.__qp;

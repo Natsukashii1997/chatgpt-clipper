@@ -42,7 +42,8 @@ let toolbarQueue: Promise<unknown> = Promise.resolve();
 function refreshToolbar(): Promise<{ normal: boolean; title: string; shown: boolean }> {
   const warn = (what: string) => (e: unknown) => { console.warn(`[chatgpt-clipper] 工具栏${what}`, e instanceof Error ? e.message : String(e)); return false; };
   const run = async () => {
-    const v = await vaultDir().catch((e: Error) => ({ ok: false as const, error: e.message }));
+    // 查授权卡过也再查一次：授权恢复了图标能变回彩色；收藏照旧跳过查授权，不多等（审查 CLIP55-P2-05）
+    const v = await vaultDir(true).catch((e: Error) => ({ ok: false as const, error: e.message }));
     const m = browser.runtime.getManifest(), version = m.version_name ?? m.version;
     const st = 'ok' in v ? toolbarState(version, v.error)
       : v.probed ? toolbarState(version, UNCONFIRMED, '收藏会先试着写进 Obsidian，写不进就下载到电脑')
@@ -161,8 +162,8 @@ const handlers: Handlers = {
 };
 
 /** 写 Vault 之前：取出文件夹并确认有授权；不行就给出失败原因（去设置页能解决的带 code） */
-async function vaultDir(): Promise<{ dir: FileSystemDirectoryHandle; probed?: boolean } | Failure> {
-  const { dir, state, waited, probed } = await findDir();
+async function vaultDir(recheck = false): Promise<{ dir: FileSystemDirectoryHandle; probed?: boolean } | Failure> {
+  const { dir, state, waited, probed } = await findDir(recheck);
   if (state === 'stuck') return { ok: false, code: 'no-permission',
     error: `读不出${dir ? `文件夹「${dir.name}」` : ' Vault 文件夹'}的授权（浏览器 ${waited / 1000} 秒没回应），去设置页重新选一次文件夹` };
   if (!dir) return { ok: false, code: 'no-folder', error: '还没选 Vault 文件夹' };
