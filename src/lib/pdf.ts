@@ -16,9 +16,11 @@ export interface PdfDoc { title: string; site: string; url: string; captured: Da
 /** 快照副本 → PdfAnswer。要在 embedResources 之后调（图片、字体已换成 data: 地址）。
  *  副本为画长图把每个元素的高度都写死了：分页时一块被挪到下一页，外层不会跟着变高，后面的内容就叠上来。
  *  所以有内容的元素改成高度随内容（没内容的色块、分隔线留着原高度），网格的行高也放开；
- *  有边框或底色、不到半页高的块（卡片、代码框、提示框）整块不拆页 */
-export function pdfAnswer(snap: Snapshot): PdfAnswer {
-  const root = snap.root.cloneNode(true) as HTMLElement;
+ *  有边框或底色、不到半页高的块（卡片、代码框、提示框）整块不拆页。
+ *  inPlace：快照之后不再用（只导 PDF，不画长图），直接改原快照、省一次整棵复制（#51）；
+ *  收藏时长图还要用这份快照，不传，改的是复制出来的一份 */
+export function pdfAnswer(snap: Snapshot, inPlace = false): PdfAnswer {
+  const root = inPlace ? snap.root : snap.root.cloneNode(true) as HTMLElement;
   for (const e of root.querySelectorAll<HTMLElement>('*')) {
     if (!(e instanceof HTMLElement) || /^(IMG|CANVAS|VIDEO|HR|STYLE)$/.test(e.tagName)) continue;
     const s = e.style, h = parseFloat(s.height) || 0;

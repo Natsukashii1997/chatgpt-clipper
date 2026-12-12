@@ -1537,6 +1537,41 @@ describe('导出 PDF', () => {
       assert.ok(!r.text.includes('第 4 问'), '不该有第 4 问');
     });
 
+    // #51：只导 PDF 不画长图，快照用完即弃，排 PDF 时直接改原快照，不再整棵复制一遍；收藏要先画长图，排 PDF 仍复制一份，不动长图用的快照。
+    // 快照本身是脱离页面的副本，内容脚本里整棵复制「不在页面上的元素」的只有排 PDF 这一处：在内容脚本的环境里数这种复制
+    test('只导 PDF 不再复制一遍快照；收藏一条（要画长图）排 PDF 时仍复制一份（#51）', async () => {
+      const inContent = func => sw.evaluate(async ([url, func]) => {
+        const [tab] = (await chrome.tabs.query({})).filter(t => t.url === url);
+        const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, args: [func], func: f => ({
+          reset() {
+            if (!globalThis.__copies) {
+              const orig = Node.prototype.cloneNode;
+              globalThis.__copies = { n: 0 };
+              Node.prototype.cloneNode = function (deep) {
+                if (deep && this.nodeType === 1 && !this.isConnected) globalThis.__copies.n++;
+                return orig.call(this, deep);
+              };
+            }
+            globalThis.__copies.n = 0;
+          },
+          count: () => globalThis.__copies.n,
+        })[f]() });
+        return result;
+      }, [tp.url(), func]);
+      await tp.locator('.scroller').evaluate(sc => { sc.scrollTop = sc.scrollHeight; });
+      await new Promise(r => setTimeout(r, 400));
+      const rib = tp.locator(`${MSG} clipper-ribbon button`).last();
+      await inContent('reset');
+      const r = await pullPdf(rib);
+      assert.match(r.card, /读回答 1 问 1 答 ✓ 排版 ✓ 存 PDF \d+ 页/, r.card);
+      assert.ok(r.text.includes('第 6 条回答的第 1 段'), '该有这一条回答');
+      assert.equal(await inContent('count'), 0, '只导 PDF 不该再复制快照');
+      await inContent('reset');
+      const card = await collectCard(tp, `${MSG} clipper-ribbon button >> nth=-1`);
+      assert.match(await card.innerText(), /入库/);
+      assert.equal(await inContent('count'), 1, '收藏时排 PDF 该复制一份快照，长图用的那份不动');
+    });
+
     test('这一条还在生成：不导出，卡片写「这条回答还在生成，等写完再拉」，给「重试」', async () => {
       await tp.locator('.scroller').evaluate(sc => { sc.scrollTop = sc.scrollHeight; });
       await new Promise(r => setTimeout(r, 400));

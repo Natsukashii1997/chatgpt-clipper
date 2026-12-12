@@ -400,7 +400,7 @@ async function exportAnswer(el: HTMLElement) {
     card.step(1, 'on');
     const name = folderName(title, started);
     const r = await exportPdf({ title, site: SITE_NAME, url: `${location.origin}${location.pathname}${clipHash(id)}`, captured: started,
-      rounds: [{ question, answers: [pdfAnswer(snap)] }] }, name, () => { card.step(1, 'ok'); card.step(2, 'on'); });
+      rounds: [{ question, answers: [pdfAnswer(snap, true)] }] }, name, () => { card.step(1, 'ok'); card.step(2, 'on'); });
     card.step(2, 'ok', `${r.pages} 页`);
     card.finish(true, lost.length ? '已导出 PDF，但可能不完整' : '已导出 PDF，没进 Obsidian',
       { icon: '📄', head: `已存到「下载」· ${r.pages} 页`, sub: [`${name}.pdf`, ...lost].join('；'), warn: lost.length > 0 },
