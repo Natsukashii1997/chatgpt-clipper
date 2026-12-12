@@ -578,6 +578,76 @@ test('回答没有标题时用提问当标题，最多 30 字（M1 验收 P12）
   assert.doesNotMatch(card, /简版：/);
 });
 
+test('超长回答（#46）：长图不再整张压到 32767px 以内，照原大小分段画再拼成一张；超过 1 亿像素才缩小，PNG 一步标黄写明比例', async () => {
+  const sw = ctx.serviceWorkers()[0];
+  await setVault(sw);
+  // 回答末尾加一段高块：上下各一条 20px 色条（红在 32767px 上限附近，蓝在最下面），量长图里两条色条的位置和长度
+  const grow = h => page.locator(ANSWER).evaluate((a, h) => {
+    a.querySelector('.tall-block')?.remove();
+    a.insertAdjacentHTML('beforeend', `<div class="tall-block" style="position:relative;height:${h}px">`
+      + '<div style="position:absolute;left:0;top:30000px;width:100px;height:20px;background:#ff0000"></div>'
+      + `<div style="position:absolute;left:0;top:${h - 40}px;width:100px;height:20px;background:#0000ff"></div></div>`);
+    const r = a.getBoundingClientRect(), t = a.querySelector('.tall-block').getBoundingClientRect();
+    return { width: Math.round(r.width), blockTop: Math.round(t.top - r.top) };
+  }, h);
+  // Vault 里的 answer.png：尺寸，以及第 2 列像素里红、蓝色条的起始行和行数（分两半画进画布，画布单边不过 32767）
+  const scan = () => sw.evaluate(async () => {
+    let file;
+    for await (const [, h] of (await navigator.storage.getDirectory()).entries())
+      for await (const [f, fh] of h.entries()) if (f === 'answer.png') file = await fh.getFile();
+    const bmp = await createImageBitmap(file), W = bmp.width, H = bmp.height, runs = { red: [], blue: [] };
+    for (let y0 = 0; y0 < H; y0 += 30000) {
+      const n = Math.min(30000, H - y0), c = new OffscreenCanvas(1, n), g = c.getContext('2d');
+      g.drawImage(bmp, 1, y0, 1, n, 0, 0, 1, n);
+      const px = g.getImageData(0, 0, 1, n).data;
+      for (let i = 0; i < n; i++) {
+        const [r, gr, b] = px.subarray(i * 4, i * 4 + 3), key = r > 200 && gr < 60 && b < 60 ? 'red' : b > 200 && r < 60 && gr < 60 ? 'blue' : '';
+        if (!key) continue;
+        const run = runs[key].at(-1);
+        if (run && run[0] + run[1] === y0 + i) run[1]++; else runs[key].push([y0 + i, 1]);
+      }
+    }
+    return { W, H, runs };
+  });
+  try {
+    const { width, blockTop } = await grow(40_000);
+    let card = await collectCard(page, `${ANSWER} clipper-ribbon button`), text = await card.innerText();
+    assert.match(text, /^已(收藏|更新)\n/, text);
+    assert.equal(await card.locator('li.warn').count(), 0, text);
+    let png = await scan();
+    assert.equal(png.W, width, '宽度和回答一样（测试里像素比是 1），没有被压窄');
+    assert.ok(png.H > 40_000, `高度 ${png.H}px，超过画布单边上限 32767`);
+    assert.equal(png.runs.red.length, 1, JSON.stringify(png.runs));
+    assert.equal(png.runs.blue.length, 1, JSON.stringify(png.runs));
+    assert.equal(png.runs.red[0][1], 20, '红条 20 行：没被缩小');
+    assert.equal(png.runs.blue[0][1], 20, '蓝条 20 行');
+    assert.equal(png.runs.blue[0][0] - png.runs.red[0][0], 40_000 - 40 - 30_000, '两条色条的距离和页面上一样：分段接缝处没有错位、没有丢行');
+    assert.equal(png.H - (png.runs.blue[0][0] + 20), 20, '蓝条下面还有 20 行，长图画到了回答最底下');
+    assert.ok(png.runs.red[0][0] > blockTop, '红条在高块里');
+
+    // 1 亿像素放不下：按比例缩小，标黄写明比例
+    await grow(140_000);
+    card = await collectCard(page, `${ANSWER} clipper-ribbon button`);
+    text = await card.innerText();
+    assert.match(text, /^已收藏，但可能不完整\n/, text);
+    assert.match(await card.locator('.loc.warn').innerText(), /长图太长，缩小到页面大小的 9\d%/);
+    png = await scan();
+    assert.ok(png.W < width && png.W * png.H <= 100_000_000 && png.H > 100_000, `${png.W}×${png.H}`);
+  } finally {
+    await page.locator(`${ANSWER} .tall-block`).evaluateAll(a => a.forEach(e => e.remove()));
+    await page.locator('clipper-dock .card').evaluateAll(cs => cs.forEach(c => c.remove()));
+    await sw.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      for await (const [n] of root.entries()) await root.removeEntry(n, { recursive: true });
+      await new Promise((resolve, reject) => {
+        const open = indexedDB.open('chatgpt-clipper', 1);
+        open.onsuccess = () => { const tx = open.result.transaction('kv', 'readwrite'); tx.objectStore('kv').clear(); tx.oncomplete = resolve; tx.onerror = reject; };
+        open.onerror = reject;
+      });
+    });
+  }
+});
+
 // Claude 网页版（M2）：tests/fixtures/claude-answer.html 照真实页面结构仿的一轮问答
 test('长图里有图片没取到：照样存，PNG 一步标黄、写明几张，笔记标 incomplete、不说改版；取不到的小图标不算', async () => {
   const sw = ctx.serviceWorkers()[0];
