@@ -624,6 +624,10 @@ test('超长回答（#46）：长图不再整张压到 32767px 以内，照原�
     assert.equal(png.runs.blue[0][0] - png.runs.red[0][0], 40_000 - 40 - 30_000, '两条色条的距离和页面上一样：分段接缝处没有错位、没有丢行');
     assert.equal(png.H - (png.runs.blue[0][0] + 20), 20, '蓝条下面还有 20 行，长图画到了回答最底下');
     assert.ok(png.runs.red[0][0] > blockTop, '红条在高块里');
+    // 剪贴板里放的是照原来缩到一张画布以内的那张：全尺寸的太大，写剪贴板时 Chrome 会直接杀掉页面（L-31）
+    assert.match(await card.locator('li', { hasText: 'PNG 文件' }).innerText(), /已复制/);
+    const [cw, ch] = await clipboard(page);
+    assert.ok(ch <= 32767 && cw < width, `剪贴板里的长图 ${cw}×${ch}`);
 
     // 1 亿像素放不下：按比例缩小，标黄写明比例
     await grow(140_000);
@@ -632,7 +636,8 @@ test('超长回答（#46）：长图不再整张压到 32767px 以内，照原�
     assert.match(text, /^已收藏，但可能不完整\n/, text);
     assert.match(await card.locator('.loc.warn').innerText(), /长图太长，缩小到页面大小的 9\d%/);
     png = await scan();
-    assert.ok(png.W < width && png.W * png.H <= 100_000_000 && png.H > 100_000, `${png.W}×${png.H}`);
+    // 宽高各自四舍五入，总数可能比 1 亿多出零头
+    assert.ok(png.W < width && png.W * png.H <= 100_200_000 && png.H > 100_000, `${png.W}×${png.H}`);
   } finally {
     await page.locator(`${ANSWER} .tall-block`).evaluateAll(a => a.forEach(e => e.remove()));
     await page.locator('clipper-dock .card').evaluateAll(cs => cs.forEach(c => c.remove()));

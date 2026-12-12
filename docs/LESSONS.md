@@ -287,3 +287,11 @@
 - 正确做法：会占住页面的活，先等该看到的画面画出来再开始：等动画用 `getAnimations()` 查到一段都不剩（弹到一半指针离开，浏览器会换一段新动画，只等第一段不够），并设上限（切到后台时动画不走）；等卡片用 `nextFrame()`。拖拽要 `setPointerCapture`、监听挂捕获阶段、移动时看 `buttons` 兜底；`pointercancel` 不是松手，只弹回不动作。
 - 证据：`tests/e2e.test.mjs`「松手后丝带一定弹回（L-30）」一组，旧代码下全红；逐帧对比旧版弹回 2659～3606ms、新版 172～177ms（`~/Library/Application Support/chatgpt-clipper/evidence/2026-12-10-ribbon-stuck/`）。
 - 升级：〔机检〕已由上面的用例守住（2026-12-10）；端到端测试不在推送前检查里，合并前要跑全量。
+
+## L-31 超长长图分段拼成一张后写进剪贴板，Chrome 直接杀掉整个页面（2026-12-12）
+
+- 现象：#46 把超长回答的长图改成分段画、拼成一张全尺寸 PNG（如 711×140669）。测试里收藏这样一条回答，页面直接崩溃（Playwright 报 `Target crashed`）；同一条在 4 万像素高时正常。
+- 根因：单条收藏的长图同时写进剪贴板（FR-14）。浏览器写剪贴板前要把图片解码成位图送给浏览器主进程，位图太大时这条进程间消息校验不过，主进程按「坏消息」直接结束页面所在的渲染进程：日志 `Terminating render process for bad Mojo message: Received bad user message: Validation failed for blink.mojom.ClipboardHost.18`。真实使用里就是 ChatGPT 标签页整页崩掉。原来长图被缩到一张画布以内（单边 32767px），从没碰到这个上限。上限具体是多少没查到（未核实）；4 万像素高（768 宽）实测能写。
+- 正确做法：剪贴板只放放得进一张画布的图：长图超过画布上限时，另画一张照原来缩到 32767px 以内的给剪贴板，存进 Vault 的才是全尺寸。往剪贴板、消息、存储里送大块数据前，先想这个通道有没有大小上限。
+- 证据：`tests/e2e.test.mjs`「超长回答（#46）…」的剪贴板断言；修之前的崩溃日志 `~/Library/Application Support/chatgpt-clipper/evidence/2026-12-12-issue-46/clipboard-crash-before-fix.txt`。
+- 升级：〔提醒〕部分升级：已写成端到端用例（2026-12-12，#46）；端到端测试不在推送前检查里，合并前要跑全量。

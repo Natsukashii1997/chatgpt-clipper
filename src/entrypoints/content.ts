@@ -8,7 +8,7 @@ import { clipHash, jumpToClip } from '@/lib/jump';
 import { beijingTime, folderName, noteName } from '@/lib/naming';
 import { exportPdf, pdfAnswer, type PdfAnswer, type PdfDoc, type PdfRound } from '@/lib/pdf';
 import { describeSingle, describeThread, saveSingle, saveThread, type Told } from '@/lib/persist';
-import { embedResources, styler, takeSnapshot, toPng, type Missed, type Snapshot } from '@/lib/snapshot';
+import { embedResources, fitsCanvas, pngScale, styler, takeSnapshot, toPng, type Missed, type Snapshot } from '@/lib/snapshot';
 import { readThread } from '@/lib/thread';
 import { mountRibbon, notice, PDF_STEPS, progressCard, STEPS, UI_ATTR, type Pdf, type Place, type RibbonState } from '@/lib/ui';
 
@@ -229,10 +229,11 @@ async function produce(el: HTMLElement, blocks: HTMLElement[] | undefined, title
     card.step(1, 'on');
     await nextFrame();
     try {
-      const lost = missedText(await embedResources(snap, fetchImage));
+      const lost = [...missedText(await embedResources(snap, fetchImage)), ...shrunkText(snap)];
       pdfAns = pdfAnswer(snap);
       const png = await toPng(snap);
-      clip.give(png);
+      // 超长的长图比一张画布还大，剪贴板放不下（Chrome 会直接杀掉页面，L-31）：剪贴板里放照原来缩小到一张画布以内的那张
+      clip.give(fitsCanvas(snap) ? png : await toPng(snap, devicePixelRatio, true));
       files.push({ name: 'answer.png', url: await blobToDataUrl(png) });
       const short = snap.height < pageHeight / 2;
       if (short) { redesign = true; warns.push(`长图只有页面高度的 ${Math.round((snap.height / pageHeight) * 100)}%`); }
@@ -368,7 +369,7 @@ async function snapAnswer(el: HTMLElement): Promise<{ snap: Snapshot; body: stri
   }
   const snap = takeSnapshot(el, { exclude: `[${UI_ATTR}]`, drop: NOISE, codeLines: new Map([...code].map(([e, c]) => [e, c.lines])) });
   const body = answerToMarkdown(el, { exclude: `[${UI_ATTR}]`, code });
-  return { snap, body, lost: missedText(await embedResources(snap, fetchImage)) };
+  return { snap, body, lost: [...missedText(await embedResources(snap, fetchImage)), ...shrunkText(snap)] };
 }
 
 /** 只导出 PDF（FR-16）：丝带拉过 PULL_PDF 松手，把被拉的这一条回答和它的提问排成 PDF 存进「下载」。
@@ -448,6 +449,12 @@ function openLink(url: string) {
 /** 长图里没嵌进去的东西，写给用户看的话（进度卡标黄、笔记标「可能不完整」） */
 function missedText(m: Missed): string[] {
   return [m.images ? `长图里有 ${m.images} 张图没取到` : '', m.fonts ? `长图里有 ${m.fonts} 个字体没嵌进（换成了系统字体）` : ''].filter(Boolean);
+}
+
+/** 长图太长、比页面上 1 倍显示还小时写给用户看的话（#46：1 亿像素以内照屏幕清晰度画，超过才缩小） */
+function shrunkText(snap: Snapshot): string[] {
+  const s = pngScale(snap);
+  return s < 1 ? [`长图太长，缩小到页面大小的 ${Math.floor(s * 100)}%`] : [];
 }
 
 /** 跨域图片交给后台取（内容脚本受页面 CORS 限制） */
