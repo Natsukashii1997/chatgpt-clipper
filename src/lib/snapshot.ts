@@ -6,7 +6,7 @@ import { blobToDataUrl } from './dom';
 const SVGNS = 'http://www.w3.org/2000/svg';
 // 这些属性一律写全，不和默认值比较：Tailwind 预设 `border: 0 solid`，比较后会漏掉宽度 0，只剩 solid → 粗黑框（LESSONS L-01）
 const ALWAYS = /^(border-|outline-|fill|stroke|color$|background-color$|font-family$|font-size$|line-height$|width$|height$)/;
-// Chrome 画布单边上限 32767px，超长回答按比例降低像素比
+// 一张画布单边最多画多少：保守按 32767px（老版本 Chrome 的上限；2026-12-12 实测 Chromium 156 能到 65535）。超过的长图分段画再拼（renderPng）
 const MAX_CANVAS_SIDE = 32767;
 
 export interface Snapshot {
@@ -27,16 +27,22 @@ export interface SnapshotOptions {
   drop?: string;
 }
 
-/** 写样式的工具：比较时用的浏览器默认样式放在一个临时 iframe 里，用完 dispose */
+/** 写样式的工具：比较时用的浏览器默认样式放在一个临时 iframe 里，用完 dispose。
+ *  属性名单（不含 -- 开头的自定义属性）各元素都一样，第一次取出来、连同「要不要写全」一起记下，后面直接按名单读：
+ *  逐个元素用 for…of 枚举计算样式很慢，按名单读同样的值快 2–3 倍（#46，输出逐字节不变） */
 export function styler() {
   const defaults = defaultStyles();
+  let names: string[] | undefined, always: boolean[] | undefined;
   const css = (e: Element) => {
     const cs = getComputedStyle(e), dd = defaults.of(e);
+    if (!names) {
+      names = [...cs].filter(p => !p.startsWith('--'));
+      always = names.map(p => ALWAYS.test(p));
+    }
     let out = '';
-    for (const p of cs) {
-      if (p.startsWith('--')) continue;
-      const v = cs.getPropertyValue(p);
-      if (ALWAYS.test(p) || dd[p] !== v) out += `${p}:${v};`;
+    for (let i = 0; i < names.length; i++) {
+      const p = names[i]!, v = cs.getPropertyValue(p);
+      if (always![i] || dd[p] !== v) out += `${p}:${v};`;
     }
     return out;
   };
@@ -214,20 +220,138 @@ async function toDataUrl(url: string): Promise<string> {
   return blobToDataUrl(await res.blob());
 }
 
-/** 栅格化成 PNG；像素比默认跟屏幕一致 */
-export async function toPng(snap: Snapshot, dpr = devicePixelRatio): Promise<Blob> {
+/** 长图按多大的像素比画：跟屏幕一致；总像素超过 MAX_PIXELS 才缩小（宽高同比）。小于 1 就是比页面上 1 倍显示还小，调用方标黄 */
+function pngScale(snap: Pick<Snapshot, 'width' | 'height'>, dpr = devicePixelRatio): number {
+  return Math.min(dpr, Math.sqrt(MAX_PIXELS / Math.max(1, snap.width * snap.height)));
+}
+
+/** 画好的长图：scale 实际用的像素比（小于 1 就是比页面上 1 倍显示还小，调用方标黄）；
+ *  stitched 分段拼成的（比一张画布大，不能放进剪贴板，L-31） */
+export interface Png { blob: Blob; scale: number; stitched: boolean }
+
+/** 栅格化成 PNG；像素比见 pngScale。放得进一张画布的整张画（和原来一样）；
+ *  超过画布单边上限的分成一段段画，再拼成一张 PNG（#46：原来整张按比例缩到 32767px 以内，超长回答的字被压小）。
+ *  文件超过 MAX_BYTES 的按比例再缩，最多试五次，还超就报错（这一步按失败算、笔记照存），不把超限的文件送出去：
+ *  消息超过上限时入库和退回下载都会失败，连笔记也存不下（PNG 大小看内容，像素数管不住，PR #48 审查 CLIP48-P2-03）。
+ *  oneCanvas：照原来的做法缩到一张画布以内（给剪贴板用：Chrome 往剪贴板写太大的图会直接杀掉页面，L-31） */
+export async function renderPng(snap: Snapshot, dpr = devicePixelRatio, oneCanvas = false): Promise<Png> {
   const { width: w, height: h } = snap;
-  const scale = Math.min(dpr, MAX_CANVAS_SIDE / Math.max(w, h));
+  let scale = Math.min(pngScale(snap, dpr), oneCanvas ? MAX_CANVAS_SIDE / Math.max(w, h) : Infinity);
   const svg = `<svg xmlns="${SVGNS}" width="${w}" height="${h}"><foreignObject x="0" y="0" width="100%" height="100%">`
     + `${new XMLSerializer().serializeToString(snap.root)}</foreignObject></svg>`;
   const img = new Image();
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   await img.decode();
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(w * scale);
-  canvas.height = Math.round(h * scale);
-  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error(`画布导出 PNG 失败（${canvas.width}×${canvas.height}）`))), 'image/png'));
+  for (let tries = 1; ; tries++) {
+    const W = Math.round(w * scale), H = Math.round(h * scale), stitched = W > MAX_CANVAS_SIDE || H > MAX_CANVAS_SIDE;
+    let blob: Blob;
+    if (stitched) blob = await stitchedPng(img, W, H);
+    else {
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      canvas.getContext('2d')!.drawImage(img, 0, 0, W, H);
+      blob = await canvasPng(canvas);
+    }
+    if (blob.size <= MAX_BYTES) return { blob, scale, stitched };
+    if (tries >= 5) throw new Error(`长图太大（缩到 ${Math.floor(scale * 100)}% 还有 ${Math.round(blob.size / 1e6)}MB），没有存`);
+    scale *= Math.sqrt(MAX_BYTES / blob.size) * 0.95;
+  }
+}
+
+// 一张长图最多多少像素。Vault 里的长图实测约 0.24 字节/像素（2026-12-12，57 张），1 亿像素约 24MB
+const MAX_PIXELS = 100_000_000;
+// 一张长图最多多大：写 Vault 时长图换成 data: 地址（大三分之一）和笔记放在一条消息里送后台，Chrome 单条消息上限 64MiB（约 67MB）。
+// 40MB 换算后约 53MB，给笔记留约 14MB：笔记按 encodeURIComponent 放进 data: 地址，一个汉字占 9 个字符，约容得下 150 万字（Vault 里最长的笔记 12 万字节）
+const MAX_BYTES = 40_000_000;
+// 分段画时每段最多多少像素（1536 宽约 8192 行，画布约 50MB）；宽的回答每段行数少一些
+const BAND_PIXELS = 1536 * 8192;
+
+const canvasPng = (c: HTMLCanvasElement): Promise<Blob> =>
+  new Promise((resolve, reject) => c.toBlob(b => (b ? resolve(b) : reject(new Error(`画布导出 PNG 失败（${c.width}×${c.height}）`))), 'image/png'));
+
+/** 超长长图：每段画进一张小画布、用浏览器自己的编码器转成 PNG，取出每段的像素行（PNG 里过滤后的行），首尾相接重新压缩成一张 PNG。
+ *  PNG 每行可以引用上一行，每段第一行原本以为上面是空白：这一行改成不引用的写法（直接写像素值），其余行原样用。
+ *  这样不用自己逐像素编码，也不需要一张放得下整图的画布 */
+async function stitchedPng(img: HTMLImageElement, W: number, H: number): Promise<Blob> {
+  const z = new CompressionStream('deflate'), writer = z.writable.getWriter();
+  const compressed = new Response(z.readable).blob();
+  // 中途出错时写入端被 abort，这个 promise 跟着失败：先挂上处理，免得报「未处理的拒绝」；正常时下面照常 await 拿结果（CLIP48-P2-01）
+  compressed.catch(() => undefined);
+  // 很窄的回答按像素数算出的行数会超过画布单边上限，要封顶（PR #48 审查 CLIP48-P2-04）
+  const step = Math.min(MAX_CANVAS_SIDE, Math.max(256, Math.floor(BAND_PIXELS / W)));
+  let color = -1;
+  try {
+    for (let y = 0; y < H; y += step) {
+      const rows = Math.min(step, H - y), band = document.createElement('canvas');
+      band.width = W;
+      band.height = rows;
+      const ctx = band.getContext('2d')!;
+      ctx.drawImage(img, 0, -y, W, H);
+      const px = ctx.getImageData(0, 0, W, 1).data, encoded = await (await canvasPng(band)).arrayBuffer();
+      // 画布用完先放掉，再解压这一段：两份大内存不同时占着（CLIP48-P2-02）
+      band.width = band.height = 0;
+      const png = parsePng(new Uint8Array(encoded));
+      if (color < 0) color = png.color;
+      if (png.depth !== 8 || png.interlace || png.color !== color || !(png.color === 2 || png.color === 6) || png.width !== W || png.height !== rows)
+        throw new Error(`分段长图的格式不认识（${png.width}×${png.height}，色彩 ${png.color}，位深 ${png.depth}）`);
+      const bpp = png.color === 6 ? 4 : 3, stride = 1 + W * bpp;
+      const raw = new Uint8Array(await new Response(new Blob(png.idat).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+      if (raw.length !== stride * rows) throw new Error('分段长图解压后的长度不对');
+      const first = new Uint8Array(stride);
+      for (let x = 0; x < W; x++) first.set(px.subarray(x * 4, x * 4 + bpp), 1 + x * bpp);
+      await writer.write(first);
+      await writer.write(raw.subarray(stride));
+    }
+    await writer.close();
+  } catch (e) {
+    await writer.abort(e).catch(() => undefined);
+    throw e;
+  }
+  const ihdr = new Uint8Array(13), v = new DataView(ihdr.buffer);
+  v.setUint32(0, W);
+  v.setUint32(4, H);
+  ihdr[8] = 8;
+  ihdr[9] = color;
+  const data = new Uint8Array(await (await compressed).arrayBuffer()), parts: BlobPart[] = [PNG_SIGNATURE, ...pngChunk('IHDR', ihdr)];
+  for (let i = 0; i < data.length; i += IDAT_MAX) parts.push(...pngChunk('IDAT', data.subarray(i, i + IDAT_MAX)));
+  parts.push(...pngChunk('IEND', new Uint8Array()));
+  return new Blob(parts, { type: 'image/png' });
+}
+
+const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+const IDAT_MAX = 1 << 24;
+
+/** PNG 文件里的尺寸、格式和压缩数据块 */
+export function parsePng(b: Uint8Array<ArrayBuffer>): { width: number; height: number; depth: number; color: number; interlace: number; idat: Uint8Array<ArrayBuffer>[] } {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (!PNG_SIGNATURE.every((x, i) => b[i] === x)) throw new Error('不是 PNG');
+  const out = { width: 0, height: 0, depth: 0, color: 0, interlace: 0, idat: [] as Uint8Array<ArrayBuffer>[] };
+  for (let p = 8; p + 8 <= b.length;) {
+    const len = v.getUint32(p), type = String.fromCharCode(...b.subarray(p + 4, p + 8)), data = b.subarray(p + 8, p + 8 + len);
+    if (type === 'IHDR') Object.assign(out, { width: v.getUint32(p + 8), height: v.getUint32(p + 12), depth: b[p + 16], color: b[p + 17], interlace: b[p + 20] });
+    else if (type === 'IDAT') out.idat.push(data);
+    else if (type === 'IEND') break;
+    p += 12 + len;
+  }
+  return out;
+}
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+/** 一个 PNG 数据块：长度、类型、内容、校验码 */
+function pngChunk(type: string, data: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer>[] {
+  const head = new Uint8Array(8), tail = new Uint8Array(4), hv = new DataView(head.buffer);
+  hv.setUint32(0, data.length);
+  for (let i = 0; i < 4; i++) head[4 + i] = type.charCodeAt(i);
+  let c = 0xffffffff;
+  for (const part of [head.subarray(4), data]) for (let i = 0; i < part.length; i++) c = CRC_TABLE[(c ^ part[i]!) & 0xff]! ^ (c >>> 8);
+  new DataView(tail.buffer).setUint32(0, (c ^ 0xffffffff) >>> 0);
+  return [head, data, tail];
 }
 
 // 浏览器默认样式：在空白 iframe 里各建一个同名元素读计算样式，按标签缓存
