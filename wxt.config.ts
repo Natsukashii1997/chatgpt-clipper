@@ -29,6 +29,8 @@ export default defineConfig({
     version,
     version_name,
     name: 'AI 回答收藏器',
+    // 工具栏按钮（#55）：没有它 Chrome 把图标画成灰的；正常时彩色，写不进 Obsidian 时后台换成灰色（background.ts refreshToolbar）
+    action: { default_title: 'AI 回答收藏器', default_icon: { 16: 'icon/16.png', 32: 'icon/32.png' } },
     description: '把 ChatGPT 或 Claude 的某条回答存成长图和 Markdown 笔记，写进 Obsidian。全部本地处理，不上传。',
     permissions: ['downloads', 'debugger', 'scripting'],
     host_permissions: ['https://images.openai.com/*', 'https://*.oaiusercontent.com/*', 'https://chatgpt.com/*', 'https://claude.ai/*'],

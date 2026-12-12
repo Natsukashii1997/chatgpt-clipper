@@ -1,5 +1,6 @@
 import { BUILD, DOWNLOAD_ROOT, PAGES, PART_CHARS, type DiagStep, type DownloadFile, type Failure, type Kind, type Messages, type PdfStart, type PrintPart, type Req, type TimedStep } from '@/lib/messages';
 import { limit, Stuck, within } from '@/lib/timeout';
+import { grayPixels, toolbarState } from '@/lib/toolbar';
 import { beginThread, cancelThread, diagnose, endThread, findDir, getSaved, loadPageDiag, loadWhere, obsidianUrl, saveCollection, savePdfTiming, stageThreadFile } from '@/lib/vault';
 
 export default defineBackground(() => {
@@ -11,7 +12,45 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(({ reason }) => {
     if (reason === 'install' || reason === 'update') void reinject();
   });
+  // 工具栏图标（#55）：后台每次启动（含浏览器启动、插件安装和更新）判断一次；点图标打开设置页
+  browser.runtime.onStartup.addListener(() => void refreshToolbar());
+  browser.action.onClicked.addListener(() => void browser.runtime.openOptionsPage());
+  void refreshToolbar();
 });
+
+// 工具栏图标：能写进 Obsidian 时彩色，写不进时变灰；鼠标停在上面看版本和原因（#55）。
+// 判断和收藏入库用同一个 vaultDir()；收藏、整段收藏写完，设置页打开、选完文件夹时都重新判断
+const COLOR_ICON = { 16: '/icon/16.png', 32: '/icon/32.png' } as const;
+let grayIcon: Record<number, ImageData> | undefined;
+async function loadGrayIcon(): Promise<Record<number, ImageData>> {
+  if (grayIcon) return grayIcon;
+  const out: Record<number, ImageData> = {};
+  for (const [size, path] of Object.entries(COLOR_ICON)) {
+    const n = Number(size), bmp = await createImageBitmap(await (await fetch(browser.runtime.getURL(path))).blob());
+    const c = new OffscreenCanvas(n, n).getContext('2d')!;
+    c.drawImage(bmp, 0, 0, n, n);
+    const img = c.getImageData(0, 0, n, n);
+    grayPixels(img.data);
+    out[n] = img;
+  }
+  return (grayIcon = out);
+}
+// 一次判断完再开始下一次，后发生的结果不会被先开始的那次盖掉
+let toolbarQueue: Promise<unknown> = Promise.resolve();
+function refreshToolbar(): Promise<{ normal: boolean; title: string }> {
+  const run = async () => {
+    const v = await vaultDir().catch((e: Error) => ({ ok: false as const, error: e.message }));
+    const m = browser.runtime.getManifest();
+    const st = toolbarState(m.version_name ?? m.version, 'ok' in v ? v.error : undefined);
+    await browser.action.setTitle({ title: st.title });
+    await browser.action.setIcon(st.ok ? { path: COLOR_ICON } : { imageData: await loadGrayIcon() })
+      .catch((e: Error) => console.warn('[chatgpt-clipper] 工具栏图标没换上', e.message));
+    return { normal: st.ok, title: st.title };
+  };
+  const p = toolbarQueue.then(run, run);
+  toolbarQueue = p.catch(() => {});
+  return p;
+}
 
 // 插件安装、更新、重新加载后，Chrome 不给已开的页面换新脚本，旧脚本和后台断了联系（L-10、L-13，全局 G-35）。
 // 给已开的 ChatGPT / Claude 页面补装一份，旧的一份让位（content.ts 的 ctx.onInvalidated），不用刷新页面就能收藏
@@ -28,6 +67,8 @@ async function handle(msg: Req, own = false): Promise<unknown> {
   const run = handlers[msg.type] as ((m: Req, own: boolean) => Promise<object | Failure>) | undefined;
   if (!run) return { ok: false, error: '未知消息' };
   const res = await run(msg, own);
+  // 收藏、整段收藏写完（不论成败）重新判断工具栏图标（#55）
+  if (msg.type === 'save' || msg.type === 'thread-begin' || msg.type === 'thread-end') void refreshToolbar();
   return 'ok' in res ? res : { ok: true, ...res };
 }
 
@@ -61,6 +102,9 @@ const handlers: Handlers = {
   async options() {
     await browser.runtime.openOptionsPage();
     return {};
+  },
+  async status() {
+    return refreshToolbar();
   },
   async diag(_msg, own) {
     // 页面上的 clipper-diag 事件网页脚本也能触发：不是设置页问的，就不带已收藏条数

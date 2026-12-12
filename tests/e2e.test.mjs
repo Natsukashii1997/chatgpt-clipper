@@ -392,6 +392,36 @@ test('自检：设置页显示版本和打包时间，「自检」列出设置�
   assert.ok(diag.background.steps.some(s => s.step === '列出记录' && /^没写完的收藏 \d+，/.test(s.out)), JSON.stringify(diag));
 });
 
+test('工具栏图标（#55）：写得进 Obsidian 时提示「正常」和版本；文件夹没了就提示原因、点图标去设置页；设置页一打开就重新判断', async () => {
+  const sw = ctx.serviceWorkers()[0];
+  const opt = await ctx.newPage();
+  const title = () => opt.evaluate(() => chrome.action.getTitle({}));
+  try {
+    await setVault(sw);
+    await opt.goto(`chrome-extension://${new globalThis.URL(sw.url()).host}/options.html`);
+    // 设置页打开时让后台重新判断一次
+    await opt.waitForFunction(async () => /\n正常：/.test(await chrome.action.getTitle({})), null, { timeout: 15_000 });
+    assert.match(await title(), /^AI 回答收藏器 \d+\.\d+\.\d+（\d{4}-\d{2}-\d{2} \d{2}:\d{2} 打包）\n正常：收藏会写进 Obsidian$/);
+    // 文件夹记录没了（相当于没选）：收藏失败后图标跟着变
+    await sw.evaluate(() => new Promise((resolve, reject) => {
+      const open = indexedDB.open('chatgpt-clipper', 1);
+      open.onsuccess = () => { const tx = open.result.transaction('kv', 'readwrite'); tx.objectStore('kv').delete('vaultDir'); tx.oncomplete = resolve; tx.onerror = reject; };
+      open.onerror = reject;
+    }));
+    const res = await opt.evaluate(() => chrome.runtime.sendMessage({ type: 'save', id: 'x', folder: 'x', files: [] }));
+    assert.equal(res.code, 'no-folder', JSON.stringify(res));
+    await opt.waitForFunction(async () => /\n有问题：/.test(await chrome.action.getTitle({})), null, { timeout: 15_000 });
+    assert.match(await title(), /\n有问题：还没选 Vault 文件夹。现在收藏只会下载到电脑，点这个图标打开设置页处理$/);
+    // 状态消息回的和图标上的一致
+    const st = await opt.evaluate(() => chrome.runtime.sendMessage({ type: 'status' }));
+    assert.deepEqual([st.ok, st.normal, st.title], [true, false, await title()]);
+  } finally {
+    await setVault(sw);
+    await opt.evaluate(() => chrome.runtime.sendMessage({ type: 'status' })).catch(() => {});
+    await opt.close();
+  }
+});
+
 test('标题变了（如命名规则调整）：只有插件写的文件就改成新名字；有用户自己的文件就原地覆盖、不改名', async () => {
   const sw = ctx.serviceWorkers()[0];
   // 把这条回答的收藏记录改成早期格式（只存文件夹名），并按旧的截断名字建好文件夹
