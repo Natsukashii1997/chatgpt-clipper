@@ -20,7 +20,7 @@ AGENTS.md「交接格式」定了在 CURRENT.md 顶部新增一节、骨架照�
 
 PRD 定的分发方式：zip 包，对方开发者模式加载，不上架。
 
-1. `npm run zip`：重新构建并生成 `.output/chatgpt-clipper-<版本>-chrome.zip`（版本取 `package.json`）。
+1. `npm run zip`：重新构建并生成 `.output/chatgpt-clipper-<版本>-chrome.zip`（版本是构建时生成的 `0.1.<提交数>`，和扩展页显示的一致）。
 2. 安装说明是 `public/安装说明.txt`，构建时自动放进插件根目录、跟着进 zip；改了安装方式或保存行为要同步改它。
 3. 发出去之前跑一遍 `node --test tests/*.test.mjs`；发给谁、怎么发由常浩决定。
 4. 对方没选 Vault 文件夹时只下载长图（PRD FR-5）。

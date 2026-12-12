@@ -1,8 +1,8 @@
 # 当前状态
 
-当前阶段目标：导出 PDF 两项小改进（#51）：只导 PDF 时少复制一遍快照；本机记下每次导出各步用时、在设置页「自检」里显示。PR #52 已合并（`e130a72`）；真实 Chrome 代验通过（S0、S9、自检里看到各步用时），常浩看过证据后回「验收」，已登记 DECIDED.md。本阶段已收尾，没有待办。
+当前阶段目标：扩展页的版本号跟着每次构建变化（#53）：常浩反映扩展页永远是 0.1.0，刷新后看不出换没换上新版。改成构建时生成 `0.1.<提交数>`，显示名带打包时间。上一阶段（导出 PDF 两项小改进，#51 / PR #52）已验收收尾。
 
-更新：2026-12-12。上一阶段（超长长图分段拼接、快照读样式提速，#46 / PR #48）已验收收尾。
+更新：2026-12-12。
 
 ### 主线：只导出 PDF｜完成 9/9（已收尾）
 
@@ -27,6 +27,17 @@
 - ✅ 清理旧 worktree（常浩 2026-11-21 经飞书回「全部给推荐」）：删了 claude-8-image-answer、claude-e-smoke、codex-audit-fix-1112、Sandbox 下的 hooks05 四个本机目录和本地分支，远端没动；`chatgpt-clipper-l07` 是别的会话的，没动
 
 
+
+## 扩展页版本号跟着构建走（2026-12-12，Claude，常浩说扩展页永远显示 0.1.0、「要把这个版本号与之跟进」；已提交，PR 见 #53，合并后主目录构建、真实 Chrome 回读）
+
+- 时间：开工 `2026-12-12 21:38`（开 issue 时 `date` 记录）。★ 来由：`package.json` 的 `0.1.0` 从建项目起没改过，构建原样写进清单，扩展页和设置页的「版本」一直是 0.1.0。
+- 改了哪些文件：`src/lib/build-version.ts`（新：由基础版本、提交数、打包时间算出 `version` 和 `version_name`，时间经 `beijingTime` 按北京时间）；`wxt.config.ts`（构建时取 `git rev-list --count HEAD`，写进 manifest 的 `version`、`version_name`；zip 名也用这个版本）；`types/node-build.d.ts`（新：项目不装 `@types/node`，只声明用到的 `execSync`）；`tests/version.test.mjs`（新，6 条）；`docs/PRD.md` FR-5、`docs/OPERATIONS.md`「打包发给别人」、`public/安装说明.txt`（换没换上新版看版本号）；本文件。
+- 测试：`npm run build && node --test tests/*.test.mjs` 原样结果 `ℹ tests 125` / `ℹ pass 125` / `ℹ fail 0`（`full.txt`，开始时 1 分钟负载 2.80；原 121 条 + 新 4 条）；审查后补改浅克隆再跑 `ℹ tests 127` / `ℹ pass 127` / `ℹ fail 0`（`full-2.txt`，再加 2 条）；`npx tsc --noEmit` 无报错；`check-rules` 通过。新用例在模块不存在时红（加载失败）。证据目录 `~/Library/Application Support/chatgpt-clipper/evidence/2026-12-12-issue-53/`。
+- 验证：分支上构建，`.output/chrome-mv3/manifest.json` 里 `version` 为 `0.1.82`、`version_name` 为 `0.1.82（2026-12-12 21:39 打包）`（分支基于 `origin/main`，提交数 82）；`npm run zip` 产出 `chatgpt-clipper-0.1.82-chrome.zip`。真实 Chrome 扩展页：合并后补。
+- 截图：合并后补（真实 Chrome 扩展页）。
+- 发布与回读：合并后补。
+- 与授权不一致之处、遗留问题、范围外发现：① 版本末位是提交数，只改文档直推 main 的提交也会让它加一；同一提交重打的包版本号相同，靠括号里的打包时间区分。② 在分支上构建，提交数是分支的，和合并后 main 上的不一定一样。③ `package.json` 的 `0.1.0` 没动，只作基础版本的前两段。④ ChatGPT High 审查（审查链 `r1a26a80d1fb01`）第 1 轮通过、无 P0/P1，提了三条：P2-02 浅克隆时提交数不全却不会退回，已补改（先查 `git rev-parse --is-shallow-repository`，是浅克隆当作取不到，新用例 2 条，改前红），补改未复审；P2-01 功能分支多提交构建、squash 合并后 main 的数可能比分支小，没改：正式构建只在主目录 main 上做，扩展是「加载已解压」装的，版本倒退也能加载；P3-01 提交数超过 65535 才会出问题，现在 82，没改。⑤ 范围外：本仓库没有 GitHub CI、main 没开分支保护，和 agent-kit《工程流程》第 5 节「覆盖内仓库都有 CI」的说法对不上。
+- 本轮新坑：无。
 
 ## 导出 PDF：只导 PDF 少复制一遍快照；本机记下各步用时（2026-12-12，Claude，上一个会话按常浩说的「PDF 有能优化的地方可以继续推进」派单；常浩看过改动确认回「都按推荐」，PR #52 已合并 `e130a72`，已登记 DECIDED.md；真实 Chrome 代验通过，常浩回「验收」，已登记 DECIDED.md）
 
