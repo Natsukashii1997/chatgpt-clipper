@@ -629,6 +629,29 @@ test('超长回答（#46）：长图不再整张压到 32767px 以内，照原�
     const [cw, ch] = await clipboard(page);
     assert.ok(ch <= 32767 && cw < width, `剪贴板里的长图 ${cw}×${ch}`);
 
+    // 给剪贴板的那张缩小图没画成（PR #48 审查 CLIP48-P1-01）：全尺寸长图照样存进 Vault，只是「未复制」。
+    // 在内容脚本的环境里让高正好 32767 的画布导出失败（分段画的每段最多 8192 行，不受影响）
+    const breakClipPng = on => sw.evaluate(async ([url, on]) => {
+      for (const tab of (await chrome.tabs.query({})).filter(t => t.url === url))
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, args: [on], func: on => {
+          const P = HTMLCanvasElement.prototype;
+          if (on) { P.__toBlob ??= P.toBlob; P.toBlob = function (cb, ...a) { return this.height === 32767 ? cb(null) : P.__toBlob.call(this, cb, ...a); }; }
+          else if (P.__toBlob) { P.toBlob = P.__toBlob; delete P.__toBlob; }
+        } });
+    }, [page.url(), on]);
+    await breakClipPng(true);
+    try {
+      card = await collectCard(page, `${ANSWER} clipper-ribbon button`);
+      text = await card.innerText();
+      assert.match(text, /^已(收藏|更新)\n/, text);
+      assert.match(await card.locator('li', { hasText: 'PNG 文件' }).innerText(), /未复制/);
+      png = await scan();
+      assert.equal(png.W, width, '全尺寸长图照样存进了 Vault');
+      assert.equal(png.runs.blue.length, 1, JSON.stringify(png.runs));
+    } finally {
+      await breakClipPng(false);
+    }
+
     // 1 亿像素放不下：按比例缩小，标黄写明比例
     await grow(140_000);
     card = await collectCard(page, `${ANSWER} clipper-ribbon button`);
