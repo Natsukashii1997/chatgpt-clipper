@@ -236,6 +236,68 @@ test('选了文件夹就写进去；同一条再收藏就覆盖；刷新后丝�
   assert.equal((await sw.evaluate(() => chrome.downloads.search({}))).length, 1, '写进 Vault 时不该再下载');
 });
 
+test('工具栏图标（#55）：写得进 Obsidian 时彩色、提示「正常」和版本；文件夹没了、写入授权查不出时变灰并写原因；设置页一打开就重新判断', async () => {
+  const sw = ctx.serviceWorkers()[0];
+  const opt = await ctx.newPage();
+  const title = () => opt.evaluate(() => chrome.action.getTitle({}));
+  const status = () => opt.evaluate(() => chrome.runtime.sendMessage({ type: 'status' }));
+  // 记下后台每次换的图标：彩色给的是图标路径，灰色给的是像素（查每个像素红绿蓝相等、确实是灰的）
+  await sw.evaluate(() => {
+    self.__icons = [];
+    self.__setIcon ??= chrome.action.setIcon.bind(chrome.action);
+    chrome.action.setIcon = d => {
+      self.__icons.push(d.path ? 'color' : Object.values(d.imageData).every(img => {
+        for (let i = 0; i < img.data.length; i += 4) if (img.data[i] !== img.data[i + 1] || img.data[i + 1] !== img.data[i + 2]) return false;
+        return true;
+      }) ? 'gray' : 'not-gray');
+      return self.__setIcon(d);
+    };
+  });
+  const lastIcon = () => sw.evaluate(() => self.__icons.at(-1));
+  try {
+    await setVault(sw);
+    await opt.goto(`chrome-extension://${new globalThis.URL(sw.url()).host}/options.html`);
+    // 设置页打开时让后台重新判断一次
+    await opt.waitForFunction(async () => /\n正常：/.test(await chrome.action.getTitle({})), null, { timeout: 15_000 });
+    assert.match(await title(), /^AI 回答收藏器 \d+\.\d+\.\d+（\d{4}-\d{2}-\d{2} \d{2}:\d{2} 打包）\n正常：收藏会写进 Obsidian$/);
+    assert.deepEqual(await status(), { ok: true, normal: true, title: await title(), shown: true });
+    assert.equal(await lastIcon(), 'color');
+
+    // 文件夹记录没了（相当于没选）：收藏失败后图标跟着变灰
+    await sw.evaluate(() => new Promise((resolve, reject) => {
+      const open = indexedDB.open('chatgpt-clipper', 1);
+      open.onsuccess = () => { const tx = open.result.transaction('kv', 'readwrite'); tx.objectStore('kv').delete('vaultDir'); tx.oncomplete = resolve; tx.onerror = reject; };
+      open.onerror = reject;
+    }));
+    const res = await opt.evaluate(() => chrome.runtime.sendMessage({ type: 'save', id: 'x', folder: 'x', files: [] }));
+    assert.equal(res.code, 'no-folder', JSON.stringify(res));
+    await opt.waitForFunction(async () => /\n有问题：/.test(await chrome.action.getTitle({})), null, { timeout: 15_000 });
+    assert.match(await title(), /\n有问题：还没选 Vault 文件夹。现在收藏只会下载到电脑，点这个图标打开设置页处理$/);
+    assert.deepEqual(await status(), { ok: true, normal: false, title: await title(), shown: true });
+    assert.equal(await lastIcon(), 'gray');
+
+    // 查授权一直不回、文件夹读得通（审查 CLIP55-P1-01）：读得通不代表写得进，不能显示正常
+    await setVault(sw);
+    await sw.evaluate(() => { self.__qp ??= FileSystemHandle.prototype.queryPermission; FileSystemHandle.prototype.queryPermission = () => new Promise(() => {}); });
+    const st = await status();
+    assert.equal(st.normal, false, st.title);
+    assert.match(st.title, /\n有问题：浏览器查不出 Obsidian 文件夹的写入授权（文件夹读得通）。收藏会先试着写进 Obsidian，写不进就下载到电脑，点这个图标打开设置页处理$/);
+    assert.equal(await lastIcon(), 'gray');
+    // 查授权恢复：再判断一次就变回彩色，不因为卡过一次就一直灰（审查 CLIP55-P2-05）
+    await sw.evaluate(() => { FileSystemHandle.prototype.queryPermission = self.__qp; });
+    const back = await status();
+    assert.equal(back.normal, true, back.title);
+    assert.equal(await lastIcon(), 'color');
+  } finally {
+    await sw.evaluate(() => {
+      if (self.__qp) FileSystemHandle.prototype.queryPermission = self.__qp;
+      if (self.__setIcon) chrome.action.setIcon = self.__setIcon;
+    });
+    await setVault(sw);
+    await opt.close();
+  }
+});
+
 test('取 Vault 文件夹、查授权一直不回（2026-11-20 常浩真实 Chrome 里卡在「入库」、设置页停在「未选择」）：到时停下，写清卡在哪、退回下载、给「去授权」；设置页也写明', async () => {
   const sw = ctx.serviceWorkers()[0];
   await setVault(sw);
