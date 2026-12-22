@@ -69,7 +69,7 @@ single-context：根目录 `GLOSSARY.md` 与 `docs/adr/`，用到时再建。见
   - Claude 网页 `claude.ai`：只认对话页 `/chat/…`，读取方式同上。
   - 产出写到：用户在设置页选定的 Obsidian 文件夹；没选或写不进时退回 Chrome 下载目录 `chatgpt-clipper/`；单条和节选收藏的长图同时复制到剪贴板（FR-14）；点「导出 PDF」（FR-15）或丝带拉过 200px 只导 PDF（FR-16）时 PDF 存进 Chrome「下载」根目录。
 - 对外开放：无（没有 MCP，没有 `externally_connectable`，不给外部程序或其他扩展留接口）。
-- 第一次加 AI 功能时，按全局规则 P-13（`~/.claude/CLAUDE.md` 第 14 节「应用里的 AI 接入写进设置」）补设置栏，并改写本节。
+- 第一次加 AI 功能时，按全局规则 P-13（agent-kit `docs/AI接入规范.md`）补设置栏，并改写本节。
 
 ## 交接格式
 
